@@ -76,6 +76,7 @@ func (c *Core) appearanceMenu() (proto.MenuItem, bool) {
 	} else {
 		kids = append(kids, proto.MenuItem{Label: "手动选款式", Children: pick})
 	}
+	kids = append(kids, proto.MenuItem{Label: "从图片生成…", Local: "skin-from-image"})
 	return proto.MenuItem{Label: "外观", Children: kids}, true
 }
 

@@ -1,5 +1,6 @@
 // The pet itself: actor, animation player, walking, dragging, bubble, menu, chat entry.
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
@@ -613,10 +614,55 @@ export class Pet {
                 menu.addAction(it.label, () => {
                     if (it.local === 'chat')
                         this.openEntry();
+                    else if (it.local === 'skin-from-image')
+                        this._skinFromImage();
                     else
                         this._io.event('menu.click', {id: it.id});
                 });
             }
+        }
+    }
+
+    // 外观 ▸ 从图片生成…: pick a picture with zenity, let `petd skin-from-image`
+    // build the skin (it lands in the user skin dir; petd's rescan picks it up).
+    _run(argv) {
+        return new Promise((resolve, reject) => {
+            const proc = Gio.Subprocess.new(argv,
+                Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
+            proc.communicate_utf8_async(null, null, (p, res) => {
+                try {
+                    const [, out, err] = p.communicate_utf8_finish(res);
+                    resolve({code: p.get_exit_status(), out: out ?? '', err: err ?? ''});
+                } catch (e) {
+                    reject(e);
+                }
+            });
+        });
+    }
+
+    async _skinFromImage() {
+        let pick;
+        try {
+            pick = await this._run(['zenity', '--file-selection', '--title=选一张角色图',
+                '--file-filter=图片 | *.png *.jpg *.jpeg *.gif']);
+        } catch (e) {
+            this.say('打不开文件选择框，需要先装 zenity（sudo apt install zenity）', 8000);
+            return;
+        }
+        const file = pick.out.trim();
+        if (pick.code !== 0 || !file)
+            return; // cancelled
+        this.say('在做新皮肤，稍等…', 4000);
+        try {
+            const r = await this._run(['petd', 'skin-from-image', '--', file]);
+            if (r.code === 0) {
+                const name = GLib.path_get_basename(r.out.split('\n')[0].trim());
+                this.say(`新皮肤做好了：${name}。一分钟内会出现在 外观 ▸ 手动选款式`, 9000);
+            } else {
+                this.say(`没做成：${(r.err.trim().split('\n')[0] || '未知错误').slice(0, 80)}`, 9000);
+            }
+        } catch (e) {
+            this.say('找不到 petd 命令，没法生成皮肤', 8000);
         }
     }
 

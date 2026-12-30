@@ -35,7 +35,7 @@ Section: x11
 Priority: optional
 Architecture: $arch
 Depends: python3, gnome-shell (>= 46)
-Recommends: gnome-shell-extension-prefs
+Recommends: gnome-shell-extension-prefs, zenity
 Installed-Size: $size
 Maintainer: cs3306 <noreply@users.noreply.github.com>
 Homepage: https://github.com/cs3306/mnemo-pet

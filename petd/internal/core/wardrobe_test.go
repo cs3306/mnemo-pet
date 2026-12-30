@@ -169,11 +169,14 @@ func TestAppearanceMenuShape(t *testing.T) {
 	c.handle(proto.Event{Name: "connected"})
 	items := s.last("menu")["items"].([]proto.MenuItem)
 	ap := menuByLabel(items, "外观")
-	if ap == nil || len(ap.Children) != 2 { // auto + manual pick (one theme: no "主题" entry)
+	if ap == nil || len(ap.Children) != 3 { // auto + manual pick (one theme: no "主题" entry) + generate-from-image
 		t.Fatalf("appearance submenu wrong: %+v", ap)
 	}
 	if ap.Children[0].ID != "skin:auto" || len(ap.Children[1].Children) != 3 {
 		t.Fatalf("%+v", ap.Children)
+	}
+	if g := ap.Children[2]; g.Local != "skin-from-image" || g.ID != "" {
+		t.Fatalf("last entry must be the renderer-local skin generator: %+v", g)
 	}
 }
 

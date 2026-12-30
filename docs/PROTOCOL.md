@@ -37,7 +37,7 @@ petd 在一个 Unix socket（`$XDG_RUNTIME_DIR/mnemo-pet/pet.sock`，可用 `PET
 
 | 形态 | 字段 | 点击时渲染器发送 |
 |---|---|---|
-| 动作（默认） | `{id,label}`；`local:"chat"` 表示由渲染器自己打开输入框 | `menu.click{id}` |
+| 动作（默认） | `{id,label}`；`local:"chat"` 表示由渲染器自己打开输入框，`local:"skin-from-image"` 表示由渲染器弹出文件选择框并调用 `petd skin-from-image` | `menu.click{id}` |
 | 开关 | `{type:"switch",id,label,checked}` | `menu.click{id,checked}`（`checked` 是切换后的状态） |
 | 分组标题 | `{type:"header",label}` | 不可点击 |
 | 子菜单 | `{label,children:[MenuItem…]}` | 由子项发送 |
