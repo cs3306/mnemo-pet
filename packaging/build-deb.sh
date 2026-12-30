@@ -3,7 +3,7 @@
 #   packaging/build-deb.sh [version] [arch]      arch: amd64 (default) | arm64
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-version="${1:-$(git -C "$here" describe --tags --always --dirty 2>/dev/null | sed 's/^v//' || echo 0.0.0)}"
+version="${1:-}"; [ -n "$version" ] || version="$(git -C "$here" describe --tags --always --dirty 2>/dev/null | sed "s/^v//" || true)"; [ -n "$version" ] || version=0.0.0
 case "$version" in [0-9]*.[0-9]*) ;; *) version="0.0~git${version//-/.}" ;; esac
 arch="${2:-$(dpkg --print-architecture)}"
 case "$arch" in amd64) goarch=amd64 ;; arm64) goarch=arm64 ;; *) echo "unsupported arch $arch" >&2; exit 2 ;; esac

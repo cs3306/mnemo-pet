@@ -1,6 +1,6 @@
 # 协议
 
-petd 在 TCP 端口（`.env` 里的 `PET_PORT`，随机生成，兜底默认 `:23817`）上说**按行 JSON**（NDJSON）：每条消息是一个 JSON 对象加 `\n`，双向。单行最大 1 MiB。渲染器（GNOME 扩展）和插件使用同一个端口，用第一条消息区分。
+petd 在一个 Unix socket（`$XDG_RUNTIME_DIR/mnemo-pet/pet.sock`，可用 `PET_SOCKET` 改；目录 0700、socket 0600，只有当前用户能连）上说**按行 JSON**（NDJSON）：每条消息是一个 JSON 对象加 `\n`，双向。单行最大 1 MiB。渲染器（GNOME 扩展）和插件使用同一个 socket，用第一条消息区分。最多同时 64 个连接。没有 TCP 监听，也没有 token——访问控制就是文件权限。
 
 ## 握手
 
@@ -8,14 +8,13 @@ petd 在 TCP 端口（`.env` 里的 `PET_PORT`，随机生成，兜底默认 `:2
 
 渲染器：
 ```json
-{"t":"hello","role":"render","token":"可选"}
+{"t":"hello","role":"render"}
 ```
 插件：
 ```json
-{"t":"hello","role":"plugin","name":"reminder","subscribe":["time","menu.click"],"caps":["brain"],"token":"可选"}
+{"t":"hello","role":"plugin","name":"reminder","subscribe":["time","menu.click"],"caps":["brain"]}
 ```
 
-- 设置了 `token` 时，不匹配会收到 `{"t":"error","msg":"bad token"}` 并被断开。
 - 同一时间只有一个渲染器（新的会顶掉旧的）；插件名必须唯一，重名收到 `error` 并断开。
 - `subscribe` 是事件名模式：精确名、`*`、或以 `*` 结尾的前缀（`time.*`）。注意 `time.*` 不匹配 `time`。
 - `caps` 目前只有 `brain`：表示该插件处理 `user_text`，核心据此显示“聊天…”菜单并不再给出无大脑的兜底回复。
@@ -82,4 +81,4 @@ petd 在 TCP 端口（`.env` 里的 `PET_PORT`，随机生成，兜底默认 `:2
 
 ## HTTP
 
-同一份能力也可以通过 `PET_HTTP_PORT` 端口的 HTTP 使用：`POST /api/act`（body 就是 act 字段）、`POST /api/event`（`{"name","data"}`）、`GET /api/state`、`GET /api/skins`、`POST /api/skin`、`GET /api/channels`、`POST /api/channel`、`GET /api/stream`（SSE）、`GET /healthz`。设了 token 时用 `Authorization: Bearer <token>` 或 `?token=`。
+同一份能力也可以通过 HTTP 使用，监听在 Unix socket `$XDG_RUNTIME_DIR/mnemo-pet/api.sock`（`PET_API_SOCKET` 可改；`curl --unix-socket <路径> http://pet/api/…`）：`POST /api/act`（body 就是 act 字段）、`POST /api/event`（`{"name","data"}`）、`GET /api/state`、`GET /api/skins`、`POST /api/skin`、`GET /api/channels`、`POST /api/channel`、`GET /api/stream`（SSE）、`GET /healthz`。`POST /api/skin` 接受 `{"skin":名}`、`{"theme":id}` 或 `{"auto":true}`。

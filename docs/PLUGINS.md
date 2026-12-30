@@ -22,12 +22,12 @@ plugins/<名字>/
 ```
 
 - 以 `_` 或 `.` 开头的目录会被忽略（`_sdk` 就是这样）。
-- 进程的工作目录就是插件目录；petd 会注入环境变量：`PET_HOST` `PET_PORT` `PET_TOKEN` `PET_PLUGIN` `PET_DATA_DIR`（该插件专属的可写数据目录，位于 `data/plugins/<名字>/`）。petd 自身的环境变量也会透传（`docker-compose.yml` 里加的变量插件能读到）。
+- 进程的工作目录就是插件目录；petd 会注入环境变量：`PET_SOCKET`（petd 的 socket 路径）`PET_PLUGIN` `PET_DATA_DIR`（该插件专属的可写数据目录，位于数据目录下的 `plugins/<名字>/`）。petd 自己的环境变量**不会**透传，插件只继承白名单（`PATH HOME USER LANG LANGUAGE LC_* TZ TMPDIR XDG_RUNTIME_DIR XDG_DATA_HOME XDG_CONFIG_HOME DBUS_SESSION_BUS_ADDRESS`）；需要别的变量（比如密钥）请写在清单的 `env` 或 `config.json` 的 `plugins.env.<名字>` 里。
 - 退出码 0 = 正常结束，不再重启（`brain-mnemo` 未配置时就这样）；非 0 = 崩溃，按 1s、2s、4s…（最长约 1 分钟）退避重启。
 - 在 `config.json` 里 `plugins.disabled` 可关闭，`plugins.env.<名字>` 可追加环境变量。
-- 把插件放进镜像里的 `/app/plugins`，或者用 compose 额外挂载目录并设置 `PET_PLUGINS_DIR`。
+- 装了 `.deb` 时内置插件在 `/usr/lib/mnemo-pet/plugins`；开发时用 `PET_PLUGINS_DIR` 指向自己的目录。
 
-**插件不一定要托管**：任何地方（宿主机、别的容器）的程序，只要能连上 `PET_PORT` 端口并发 `hello`，就是插件。需要时设置 `PET_TOKEN`。
+**插件不一定要托管**：同一用户下的任何程序，只要能连上 petd 的 socket（`$XDG_RUNTIME_DIR/mnemo-pet/pet.sock`）并发 `hello`，就是插件。
 
 ## Python（SDK，仅标准库）
 
@@ -81,14 +81,15 @@ SDK 提供：`on(pattern)` `on_connect` `every(seconds, fn)` `act(**kw)` `emit(n
 
 ## 其它语言
 
-只要会开 TCP 连接和读写 JSON 行。bash 例子（需要 `jq`）：
+只要会连 Unix socket 和读写 JSON 行。bash 例子（需要 `jq` 和 `socat`）：
 
 ```bash
-exec 3<>/dev/tcp/${PET_HOST:-127.0.0.1}/${PET_PORT:-23817}
-echo '{"t":"hello","role":"plugin","name":"sh-demo","subscribe":["click"]}' >&3
+coproc PET { socat - UNIX-CONNECT:"${PET_SOCKET:-$XDG_RUNTIME_DIR/mnemo-pet/pet.sock}"; }
+exec 3<&"${PET[0]}" 4>&"${PET[1]}"
+echo '{"t":"hello","role":"plugin","name":"sh-demo","subscribe":["click"]}' >&4
 while read -r line <&3; do
   [ "$(echo "$line" | jq -r .name)" = click ] &&
-    echo '{"t":"act","say":"来自 shell","anim":"wave"}' >&3
+    echo '{"t":"act","say":"来自 shell","anim":"wave"}' >&4
 done
 ```
 
@@ -97,7 +98,7 @@ done
 脚本、cron、CI 里一行 curl 就够：
 
 ```bash
-curl -s -X POST localhost:$PET_HTTP_PORT/api/act -d '{"say":"构建完成","anim":"happy","sound":"notify","prio":70}'
+curl -s --unix-socket $XDG_RUNTIME_DIR/mnemo-pet/api.sock -X POST http://pet/api/act -d '{"say":"构建完成","anim":"happy","sound":"notify","prio":70}'
 ```
 
 ## 约定

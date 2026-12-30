@@ -10,9 +10,8 @@ Two kinds of speech, each switchable from the pet's right-click menu
   * alerts   - spoken only when something is wrong (high load / memory / temp).
                ON by default.
 
-Linux only (reads /proc and /sys). Inside Docker, CPU/memory/uptime reflect the
-host, temperature needs /sys/class/thermal visible, and disk only sees the
-paths mounted in the container (see "disk_paths").
+Linux only (reads /proc and /sys); watches the machine petd runs on. The disks
+it looks at are "disk_paths" in the config (default: "/").
 Config: $PET_DATA_DIR/sysmon.json (created on first run; re-read live).
 """
 import glob
@@ -37,7 +36,7 @@ DEFAULT = {
     "load_per_cpu": 1.5,
     "mem_used_pct": 92,
     "temp_c": 88,
-    "disk_paths": ["/data"],
+    "disk_paths": ["/"],
     "alert_say": {
         "load": "CPU 好忙呀……（loadavg {value:.1f}）",
         "mem": "内存快满了！（已用 {value:.0f}%）",
@@ -137,7 +136,7 @@ def max_temp_c():
 
 
 def disk_usage():
-    for path in cfg.get("disk_paths", ["/data"]):
+    for path in cfg.get("disk_paths", ["/"]):
         try:
             u = shutil.disk_usage(path)
             return 100.0 * u.used / u.total, u.free / 1073741824.0

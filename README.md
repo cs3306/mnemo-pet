@@ -1,79 +1,73 @@
 # mnemo-pet
 
-Linux（GNOME Shell）桌面宠物。**一个独立可用的宠物本体 + 插件系统**，大模型只是众多插件之一：不接任何模型，它照样会待机、眨眼、散步、睡觉、被拖动、响应点击、定时提醒、对通知做出反应；想要对话时再接上 [mnemo](https://github.com/cs3306/mnemo) 或任何 OpenAI 兼容后端即可。
+Linux（GNOME Shell）桌面宠物。**一个独立可用的宠物本体 + 插件系统**，大模型只是众多插件之一：不接任何模型，它照样会待机、眨眼、散步、睡觉、被拖动、响应点击、按时间换装、定时提醒、对通知做出反应；想要对话时再接上 [mnemo](https://github.com/cs3306/mnemo) 或任何 OpenAI 兼容后端即可。
 
 - 只有**动作 + 文字气泡 + 提示音**，没有语音。
-- 核心 `petd`（Go，仅标准库）跑在 Docker 里；GNOME Shell 扩展是只管渲染的“薄客户端”，扩展出问题不会拖垮桌面逻辑。
+- **全部跑在你自己的这台电脑上**：核心 `petd`（Go，仅标准库）是一个用户级后台服务，GNOME Shell 扩展只管渲染；两者通过**只有当前用户能访问的 Unix socket** 通信，不监听任何网络端口，没有 token，也不需要 Docker。
+- 以 `.deb` 包分发（systemd 用户服务 + GNOME 扩展 + 默认皮肤 + 内置插件）。
 - 插件是独立进程，任何语言都能写（协议是按行 JSON）；也可以不写代码，只改 `rules.json`。
 
 ```
- GNOME Shell 扩展 ──render 协议(TCP/NDJSON)── petd（Docker）──plugin 协议── 插件
- 渲染 · 拖动 · 气泡 · 菜单               状态机 · 事件总线 · 规则引擎       reminder · sysmon
- 提示音 · 传感器(空闲/窗口/通知)          动作仲裁 · 插件托管 · HTTP API     brain-mnemo(可选) · 你的插件
+ GNOME Shell 扩展 ──Unix socket (NDJSON)── petd（systemd 用户服务）── 插件
+ 渲染 · 拖动 · 气泡 · 菜单                 状态机 · 事件总线 · 规则引擎     reminder · sysmon
+ 提示音 · 传感器(空闲/窗口/通知)           动作仲裁 · 换装 · 插件托管       brain-mnemo(可选) · 你的插件
 ```
 
-> **验证状态（请先读）** 核心、规则引擎、插件和协议有单元测试（含 `-race`）并做过端到端测试；Shell 扩展只做了语法检查，**没有在真实 GNOME Shell 里运行过**（写这个项目的环境里没有 GNOME）；Docker 镜像没有实际构建过（`docker compose config` 校验通过）。第一次运行如遇问题，见文末[故障排查](#故障排查)。
+> **验证状态（请先读）** 核心、规则引擎、换装、菜单、插件和协议有单元测试（含 `-race`）并做过端到端测试（真实启动 petd + 模拟渲染器 + 内置插件）。**GNOME 扩展只做了语法检查，没有在真实 GNOME Shell 里运行过；`.deb` 能生成，但没有在真机上安装测试过，systemd 单元也没有在真实用户会话里跑过。** 第一次运行如遇问题，见文末[故障排查](#故障排查)。
 
-## 快速开始
+## 安装
 
-需要：Docker + Docker Compose、GNOME Shell 46–50（Ubuntu 24.04+/26.04 默认即是）。
+需要：GNOME Shell 46–50（Ubuntu 24.04+ 默认即是）和 python3（内置插件用）。
 
 ```bash
-git clone https://github.com/cs3306/mnemo-pet && cd mnemo-pet
-
-# 1) 安装扩展（先做这一步：它会创建皮肤目录，compose 要挂载它）
-./install.sh                    # 如核心在别的机器：--host 192.168.x.x --token 密钥
-
-# 2) 启动核心
-mkdir -p data
-cp .env.example .env            # 改 PET_UID/PET_GID（id -u / id -g）、TZ
-docker compose up -d --build    # 本地构建；镜像发布到 Docker Hub 后也可 docker compose pull && docker compose up -d
-
-# 3) 启用扩展
-#    Wayland（Ubuntu 默认）：注销再登录一次，让 GNOME 发现新扩展，然后
-gnome-extensions enable mnemo-pet@cs3306
-#    X11：Alt+F2 输入 r 回车，再执行上面的 enable
+sudo apt install ./mnemo-pet_<版本>_amd64.deb      # 自己构建：make deb，产物在 dist/
+systemctl --user enable --now mnemo-pet.service    # 启动核心（之后随图形会话自启）
+gnome-extensions enable mnemo-pet@cs3306           # Wayland：先注销再登录一次，让 GNOME 发现扩展
 ```
 
-桌面底部出现一只小猫即成功。右键它打开菜单（番茄钟、隐藏 10 分钟）；拖起来再放下会落回底部；点它会有反应。
-
-检查核心状态：
+桌面底部出现宠物即成功。右键它打开菜单（外观 / 提醒 / 系统 / 工具）；拖起来再放下会落回底部；点它会有反应。
 
 ```bash
-curl -s localhost:$PET_HTTP_PORT/api/state | python3 -m json.tool   # 端口见 .env
-docker compose logs -f
+systemctl --user status mnemo-pet                          # 核心状态
+journalctl --user -u mnemo-pet -f                          # 日志
+curl -s --unix-socket $XDG_RUNTIME_DIR/mnemo-pet/api.sock http://pet/api/state | python3 -m json.tool
 ```
 
-### 不装 GNOME 也能开发/调试
+卸载：`sudo apt remove mnemo-pet`。用户数据在 `~/.local/share/mnemo-pet/`，不会被删。
+
+### 从源码开发（不装包）
 
 ```bash
-make run     # 本机直接跑 petd（数据在 ./data，插件和皮肤取自仓库）
-make fake    # 另一个终端：模拟渲染器，打印 petd 的指令，可输入 click / idle 700 / text 你好 …
+make run        # 本机直接跑 petd（配置和状态在 ./data，插件和皮肤取自仓库）。先 systemctl --user stop mnemo-pet
+make fake       # 另一个终端：模拟渲染器，打印 petd 的指令，可输入 click / idle 700 / text 你好 …
+make dev-ext    # 把 extension/ 软链进 ~/.local/share/gnome-shell/extensions，再 gnome-extensions enable
+make test       # go vet + go test -race + python/js 语法检查
+make deb        # 构建 dist/mnemo-pet_<版本>_<架构>.deb（需要 go 和 dpkg-deb）
 ```
 
 ## 接上大模型（可选）
 
-不接也完全可用。接 mnemo 或任何 OpenAI 兼容服务，在 `.env` 里写：
+不接也完全可用。接 mnemo 或任何 OpenAI 兼容服务，在 `~/.local/share/mnemo-pet/config.json` 里给 `brain-mnemo` 插件配环境变量（密钥只会传给这个插件）：
 
-```env
-BRAIN_URL=http://mnemo:8080/v1      # 含 /v1；留空 = 不启用大脑
-BRAIN_KEY=
-BRAIN_MODEL=default
-BRAIN_SEND_SYSTEM=0                 # mnemo 自带人设时设 0；通用模型保持 1
+```json
+{ "plugins": { "env": { "brain-mnemo": {
+    "BRAIN_URL": "http://127.0.0.1:8080/v1",
+    "BRAIN_KEY": "",
+    "BRAIN_MODEL": "default",
+    "BRAIN_SEND_SYSTEM": "0"
+} } } }
 ```
 
-右键菜单会多出“聊天…”，输入文字，回复显示在气泡里。回复开头可带动作标签（如 `[happy] 你好呀`），标签决定动作并从气泡中去掉；`BRAIN_SEND_SYSTEM=1` 时会自动告诉模型可用的标签。如果 mnemo 在另一个 compose 项目里，取消 `docker-compose.yml` 末尾 `networks` 的注释并填上它所在的网络名，`BRAIN_URL` 就可以用容器名。
+`BRAIN_URL` 含 `/v1`，留空 = 不启用大脑；mnemo 自带人设时 `BRAIN_SEND_SYSTEM` 设 `"0"`，通用模型保持默认。改完 `systemctl --user restart mnemo-pet`。右键菜单会多出"聊天…"，输入文字，回复显示在气泡里。回复开头可带动作标签（如 `[happy] 你好呀`），标签决定动作并从气泡中去掉。
 
 ## 配置
 
-### `data/config.json`（首次启动自动生成，改完重启核心）
+### `~/.local/share/mnemo-pet/config.json`（首次启动自动生成，改完重启核心）
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `listen` / `http_listen` | `:23817` / `:23818`（仅兜底） | 渲染器+插件协议端口 / HTTP API 端口。**实际端口以 `.env` 的 `PET_PORT` / `PET_HTTP_PORT` 为准**，它们优先于这里（见下） |
-| `token` | `""` | 共享密钥；也可用环境变量 `PET_TOKEN`（优先） |
-| `skin` / `scale` | `default` / `1.4` | 默认皮肤名（没有任何换装计划匹配时穿它）/ 缩放 |
-| `location` | `null` | `{"lat":53.9,"lon":-122.7}`；换装用到 `sunrise`/`sunset` 时必须填。时钟用系统时区（Docker 里设 `TZ`） |
+| `skin` / `scale` | `default` / `1.4` | 默认皮肤（决定默认主题；没有任何换装计划匹配时穿所属主题的基础款）/ 缩放 |
+| `location` | `null` | `{"lat":53.9,"lon":-122.7}`；换装用到 `sunrise`/`sunset` 时必须填。时钟用系统时区 |
 | `gravity` / `floor_margin` | `true` / `0` | 放下后落回桌面底部 / 离底部的距离(px) |
 | `bubble_ttl` | `6000` | 气泡默认时长(ms)，长文本会自动延长 |
 | `idle_marks` | `[120, 600]` | 用户空闲多少秒时上报 `idle` 事件 |
@@ -86,24 +80,13 @@ BRAIN_SEND_SYSTEM=0                 # mnemo 自带人设时设 0；通用模型�
 
 隐私：`focus_title`、`notify_body` 默认关闭，默认只上报应用名。事件只发往你自己的 petd 和你启用的插件。
 
-### 端口：不写死，全在 `.env`
+### `~/.config/mnemo-pet/extension.json`（扩展侧，可选）
 
-`.env` 里的 `PET_PORT`（渲染器/插件协议）和 `PET_HTTP_PORT`（HTTP API）是唯一的真相来源。第一次执行 `make run`、`make env` 或 `./install.sh` 时会自动生成一对 20000–32000 之间的随机空闲端口（低于 Linux 临时端口范围，不会和对外连接撞车）。想换就直接改 `.env`，然后：
-
-- 本机运行：重启 `make run`（Makefile 自动读 `.env`）；
-- Docker：`docker compose up -d`（容器内外用同一个端口号）；
-- 扩展：重新执行 `./install.sh`（会把新端口写进 `extension.json`，**改端口后扩展要重新连接，通常只需重新启用扩展**）；
-- 插件、`fake_render` 等工具读同名环境变量，托管插件由核心自动注入。
-
-优先级：`PET_LISTEN`/`PET_HTTP_LISTEN`（完整地址）＞ `PET_PORT`/`PET_HTTP_PORT` ＞ `config.json`。所以旧的 `data/config.json` 里留着老端口也不会生效。
-
-### `~/.config/mnemo-pet/extension.json`（扩展侧，`install.sh` 生成）
-
-`{"host": "127.0.0.1", "port": <.env 里的 PET_PORT>, "token": "", "render": "auto"}`。`render` 取 `auto`/`content`/`style`，决定帧图的显示方式，画面异常时可试 `style`。
+`{"render": "auto"}`。`render` 取 `auto`/`content`/`style`，决定帧图的显示方式，画面异常时可试 `style`。扩展自动连接 `$XDG_RUNTIME_DIR/mnemo-pet/pet.sock`，没有地址、端口或密钥要配。
 
 ## 规则引擎：不写代码就能扩展
 
-`data/rules.json` 是一个规则列表，“事件 → 动作”。首次启动会写入默认文件（含两条默认关闭的示例规则），直接改它：
+数据目录下的 `rules.json`（`~/.local/share/mnemo-pet/`）是一个规则列表，“事件 → 动作”。首次启动会写入默认文件（含两条默认关闭的示例规则），直接改它：
 
 ```json
 [
@@ -146,14 +129,22 @@ BRAIN_SEND_SYSTEM=0                 # mnemo 自带人设时设 0；通用模型�
 
 **优先级仲裁**：多个来源同时想动时，高优先级的赢；低优先级的在锁定期间被丢弃。默认优先级：自主行为 10 < 睡觉 20 < 规则 40 < 插件 50 < HTTP 60 < 回复用户 65 < 拖动 100。气泡只在刚出现的 1.5 秒内受保护，之后新消息一律替换，不会卡住。
 
-## 换装：手动 + 自动
+## 外观：主题与换装
 
-右键宠物 → **皮肤**：列出所有已安装皮肤，点一个就固定穿它（手动，重启后保留）；选 **自动（按计划）** 回到按计划换。当前穿的那套前面有 `●`。API 见下文 `POST /api/skin`。
+皮肤按**主题**组织：一个主题 = 一个角色的基础款 + 若干变体（夜晚、圣诞……），变体各自带时间/节日计划。随仓库带两个主题：**麻糬**（常规、夜晚、圣诞、万圣节）和**鲸鱼女仆**（常规、夜晚、圣诞、万圣节、中秋、新年、春节）。
+
+右键宠物 → **外观**：
+
+- **自动换装（按时间/节日）**：默认模式。在当前主题内，按变体的计划自动穿（夜晚穿夜晚款，圣诞穿圣诞款），没有变体命中时穿主题的基础款。
+- **主题**：选一个主题（有两个以上主题时出现）；选完回到自动换装，之后只在这个主题里换款。
+- **手动选款式**：按主题分组，点一个就固定穿它（重启后保留）；再点"自动换装"回到按计划换。固定某款时会记住它所属的主题，回到自动后继续在这个主题里换。
+
+当前穿的那套前面有 `●`。API 见下文 `POST /api/skin`。
 
 自动换装有两个来源，合并后按 `priority` 高的优先（同优先级按先后顺序）：
 
-1. **皮肤自带计划**：在皮肤的 `pet.json` 里写 `when`（可选 `priority`，默认 10）。把皮肤文件夹丢进去就会在对应时间自己穿上——一套皮肤就是"一个文件夹，自带关联"。随仓库带了 `night`（22:00–07:00）、`christmas`、`halloween`。
-2. **`data/wardrobe.json`**：集中管理，可以给任何皮肤加计划（默认优先级 50，所以能盖过皮肤自带的）。文件改动后一分钟内自动生效，不用重启。首次启动生成的示例都是关闭的。
+1. **皮肤自带计划**：在皮肤的 `pet.json` 里写 `when`（可选 `priority`，默认 10）。把皮肤文件夹丢进去就会在对应时间自己穿上——一套皮肤就是"一个文件夹，自带关联"。**只在该皮肤所属的主题被选中时生效。**
+2. **`wardrobe.json`**（与 config.json 同目录）：集中管理，可以给任何皮肤加计划，**不受主题限制**（默认优先级 50，所以能盖过皮肤自带的）。文件改动后一分钟内自动生效，不用重启。首次启动生成的示例都是关闭的。
 
 ```json
 {
@@ -187,14 +178,23 @@ BRAIN_SEND_SYSTEM=0                 # mnemo 自带人设时设 0；通用模型�
 
 > 农历节日（春节、中秋、端午）靠内置对照表：**春节、中秋覆盖 2026–2035，端午覆盖 2026–2032**，表外的年份不会匹配。2032 年端午的日期只有单一来源，可信度较低。表外年份（或你想核对时）请直接在 `dates` 里写明确日期，例如 `"2036-01-28..2036-02-03"`。
 
-## 说话内容：想听什么自己选
+## 提醒与播报：多，但默认只开几个
 
-右键宠物 → **说话内容**：按组列出所有"会主动开口"的来源，每项一个开关。关掉的来源整条动作（动画、气泡、提示音）都不会触发。选择保存在 `data/state.json`，重启、插件重连后仍然有效。
+右键宠物 → **提醒** 和 **系统**：每个会主动开口的来源都是一个开关，按类别分成子菜单，子菜单标题里的 `（2/3）` 是"已开/总数"。关掉的来源整条动作（动画、气泡、提示音）都不会触发。选择保存在 `state.json`，重启、插件重连后仍然有效。
 
-- **系统播报**（`sysmon`，**默认全关**，按需打开）：资源概况（综合）、CPU 使用率、内存、磁盘、温度、系统负载、开机时长、电池电量。各自有独立的间隔和台词，在 `data/plugins/sysmon/sysmon.json` 的 `reports` 里改（热加载）。开启后第一次播报在一个间隔之后。机器上没有的指标（比如没有电池、没有温度传感器）自动跳过。菜单里还有一个 **汇报资源概况**，随时立即说一次，不受开关影响。
-- **系统告警**（默认开）：负载/内存/温度超过阈值才说。
-- **提醒**（`reminder`）：每条提醒、番茄钟各一个开关；`reminders.json` 里的 `enabled` 现在只是开关的初始值，之后以菜单为准。
-- **互动**：默认规则里的"久别回来打招呼""有新通知探头"。自己的规则加上 `channel`（可选 `label`、`group`）就会出现在菜单里，见规则一节。
+**默认开启的只有这几个**：互动里的"久别回来打招呼"和"有新通知探头"、番茄钟播报（你点了番茄钟才会说话），以及三条系统告警（负载、内存、温度过高才说）。其余全部默认关，按需打开：
+
+| 菜单 | 内容 |
+|---|---|
+| 提醒 ▸ 互动 | 久别回来打招呼、有新通知探头（你自己写的规则加 `channel` 也出现在这里） |
+| 提醒 ▸ 生活 | 早安 08:00、午饭 12:00、晚饭 18:30、睡觉 23:30 |
+| 提醒 ▸ 健康 | 喝水（60 分钟）、久坐活动（50 分钟）、护眼（20 分钟） |
+| 提醒 ▸ 工作与学习 | 番茄钟播报 |
+| 系统 ▸ 播报 | 资源概况、CPU、内存、磁盘、温度、负载、开机时长、电池（`sysmon`，全关） |
+| 系统 ▸ 告警 | 负载/内存/温度过高时提醒（默认开） |
+| 工具 | 番茄钟开始/停止、立即汇报资源概况（插件加的动作都放这里） |
+
+提醒的时间、台词、间隔在 `plugins/reminder/reminders.json`（位于数据目录下，热加载）；每项可以加 `"group"` 指定菜单分组，写成 `"分类/子分类"`。系统播报的间隔和台词在 `plugins/sysmon/sysmon.json` 的 `reports` 里改。机器上没有的指标（没有电池、没有温度传感器）自动跳过。
 
 `sysmon.json` 示例（想改成每 5 分钟报一次 CPU）：
 
@@ -203,17 +203,17 @@ BRAIN_SEND_SYSTEM=0                 # mnemo 自带人设时设 0；通用模型�
                         "say": "CPU 使用率 {cpu:.0f}%", "anim": "think" } } }
 ```
 
-台词模板可用字段：`{cpu}` `{mem}` `{mem_used_gb}` `{mem_total_gb}` `{disk}` `{disk_free_gb}` `{temp}` `{load}` `{uptime}` `{battery}`；用到的字段本机读不到时这条播报会被跳过。`disk_paths`（默认 `["/data"]`）决定磁盘看哪个路径——在 Docker 里只能看到容器挂载的路径。若你是从旧版本升级，旧的 `sysmon.json` 没有 `reports`，会自动补上默认的。
+台词模板可用字段：`{cpu}` `{mem}` `{mem_used_gb}` `{mem_total_gb}` `{disk}` `{disk_free_gb}` `{temp}` `{load}` `{uptime}` `{battery}`；用到的字段本机读不到时这条播报会被跳过。`disk_paths`（默认 `["/"]`）决定磁盘看哪个路径。若你是从旧版本升级，旧的 `sysmon.json` 没有 `reports`，会自动补上默认的。
 
 ## 内置插件
 
 放在 `plugins/<名>/`，核心自动拉起并监督（崩溃后退避重启（1s、2s、4s…最长约 1 分钟）；正常退出码 0 不重启）。
 
-| 插件 | 作用 | 配置文件（`data/plugins/<名>/`） |
+| 插件 | 作用 | 配置文件（数据目录下 `plugins/<名>/`） |
 |---|---|---|
-| `reminder` | 每日定点提醒、间隔提醒、右键菜单里的番茄钟 | `reminders.json`（每项有 `id`/`label`，对应一个说话开关） |
+| `reminder` | 每日定点提醒、间隔提醒（默认全关）、番茄钟（在"工具"菜单里） | `reminders.json`（每项有 `id`/`label`/`group`，对应一个开关） |
 | `sysmon` | 周期性汇报 CPU/内存/磁盘/温度等（可选，默认关）+ 过高时告警 | `sysmon.json` |
-| `brain-mnemo` | 可选大脑，见上文；`BRAIN_URL` 为空时安静退出 | 环境变量 |
+| `brain-mnemo` | 可选大脑，见上文；`BRAIN_URL` 为空时安静退出 | `config.json` 的 `plugins.env` |
 
 写自己的插件见 [docs/PLUGINS.md](docs/PLUGINS.md)；线路协议见 [docs/PROTOCOL.md](docs/PROTOCOL.md)。最小例子：
 
@@ -229,40 +229,42 @@ def _(data):
 p.run()
 ```
 
-## HTTP API（端口 `PET_HTTP_PORT`，设了 token 则需 `Authorization: Bearer …`）
+## HTTP API（Unix socket `$XDG_RUNTIME_DIR/mnemo-pet/api.sock`，没有 token，权限 0600）
+
+curl 用 `--unix-socket` 访问，主机名随便写：`curl --unix-socket $XDG_RUNTIME_DIR/mnemo-pet/api.sock http://pet/api/state`。
 
 | 接口 | 说明 |
 |---|---|
-| `GET /healthz` | 健康检查（免认证） |
+| `GET /healthz` | 健康检查 |
 | `GET /api/state` | 宠物状态、已连接插件、托管插件进程状态 |
-| `POST /api/act` | 让宠物做动作：`curl -d '{"say":"hi","anim":"wave"}' localhost:$PET_HTTP_PORT/api/act` |
+| `POST /api/act` | 让宠物做动作：`{"say":"hi","anim":"wave"}` |
 | `POST /api/event` | 注入事件（会触发规则和插件）：`{"name":"time","data":{"hm":"12:00"}}` |
-| `GET /api/skins` | 当前皮肤、模式（`auto`/`manual`）、已安装皮肤列表 |
-| `POST /api/skin` | `{"skin":"night"}` 固定某套皮肤；`{"auto":true}` 回到自动。皮肤不存在返回 404 |
-| `GET /api/channels` | 所有说话开关及当前状态 |
+| `GET /api/skins` | 当前皮肤、主题、模式（`auto`/`manual`）、主题列表、已安装皮肤列表 |
+| `POST /api/skin` | `{"skin":"night"}` 固定某套皮肤；`{"theme":"whale"}` 选主题并回到自动；`{"auto":true}` 回到自动。不存在返回 404 |
+| `GET /api/channels` | 所有提醒/播报开关及当前状态 |
 | `POST /api/channel` | `{"id":"report.cpu","enabled":true}`；id 不存在返回 404 |
 | `GET /api/stream` | SSE，实时查看发给渲染器的所有指令（调试用） |
 
-shell 脚本、cron、CI 完成通知都可以直接 `curl /api/act`，不需要写插件。
+shell 脚本、cron、CI 完成通知都可以直接 `curl --unix-socket … /api/act`，不需要写插件。
 
 ## 皮肤
 
-随仓库带 4 套皮肤（`tools/gen_default_skin.py` 程序生成，每套 12 组动作 58 帧）：`default`（麻糬）、`night`（睡帽）、`christmas`（圣诞帽）、`halloween`（女巫帽）。自定义皮肤放到 `~/.local/share/mnemo-pet/skins/<名>/`（扩展和容器共用这个目录），同名时这里的优先。出现在右键菜单的"皮肤"里，不需要改配置；要它按时间/节日自动穿，在它的 `pet.json` 加 `when`，或写进 `wardrobe.json`。格式见 [docs/SKINS.md](docs/SKINS.md)。
+随仓库带 11 套皮肤、两个主题（`tools/gen_default_skin.py`、`tools/gen_whale_skin.py` 程序生成）。自定义皮肤放到 `~/.local/share/mnemo-pet/skins/<名>/`，同名时这里的优先；它出现在右键菜单"外观"里，不需要改配置。`pet.json` 里写 `"theme": "<主题id>"` 把它归到某个主题（不写就归 `default` 主题），写 `when` 让它在主题内按时间/节日自动穿，在主题的基础款里写 `"theme_label"` 给主题起显示名。格式见 [docs/SKINS.md](docs/SKINS.md)。
 
 ## 安全
 
-- 端口只绑定在宿主的 `127.0.0.1`，协议没有加密。要让别的机器上的扩展连接，请用 SSH 隧道/WireGuard，并设置 `PET_TOKEN`。
-- 托管插件以容器内的用户权限运行任意代码，只放你信任的插件。
+- 没有任何网络监听：petd 只创建两个 Unix socket（协议和 HTTP API），放在权限 0700 的 `$XDG_RUNTIME_DIR/mnemo-pet/` 里，socket 本身 0600，只有你的用户能连。petd 启动时会拒绝覆盖别人的目录或非 socket 文件，也不会启动第二个实例。
+- 托管插件作为你的用户运行任意代码，只放你信任的插件。插件拿不到 petd 的环境变量，只收到白名单（PATH、HOME、语言和时区等）加它自己的 `plugins.env`，所以 `BRAIN_KEY` 不会泄给别的插件。
 - 扩展只上报应用名、空闲时长等；窗口标题和通知正文需要显式打开。
+- 远程使用不再是支持的场景：前端和后端必须在同一台机器上。
 
 ## 故障排查
 
 - **看扩展日志**：`journalctl -f -o cat /usr/bin/gnome-shell | grep -i mnemo-pet`；Alt+F2 输入 `lg` 打开 Looking Glass 看错误。
 - **`gnome-extensions enable` 提示找不到**：Wayland 下装完必须注销重登一次。
-- **宠物出现但不动/没反应**：`curl localhost:$PET_HTTP_PORT/api/state` 看 `render_connected`；`docker compose logs` 看有没有 `bad token`；确认 `~/.config/mnemo-pet/extension.json` 的端口、token 与核心一致。
+- **宠物出现但不动/没反应**：`systemctl --user status mnemo-pet` 看核心是否在跑；`curl --unix-socket $XDG_RUNTIME_DIR/mnemo-pet/api.sock http://pet/api/state` 看 `render_connected`。
 - **画面是空白或花的**：把 `extension.json` 的 `render` 改成 `style`（或 `content`）后重新启用扩展。
-- **Docker 里 `data` 无法写入**：`.env` 里的 `PET_UID/PET_GID` 要与宿主用户一致，并先 `mkdir -p data`。
-- **提醒时间不对**：设置 `.env` 的 `TZ`。
+- **提醒时间不对**：宠物用系统时区，检查 `timedatectl`。
 - **透明区域也会挡住鼠标**：宠物窗口是整个帧大小（128×缩放）的方框，目前没有做像素级穿透。
 - **全屏时看不到宠物**：这是设计行为（全屏应用上不显示）。
 - **Wayland 限制**：GNOME 不允许普通程序置顶/定位窗口，所以本项目做成 Shell 扩展，宠物画在合成器里；这也意味着它只适用于 GNOME Shell。
@@ -271,21 +273,21 @@ shell 脚本、cron、CI 完成通知都可以直接 `curl /api/act`，不需要
 
 ```bash
 make test        # go vet + go test -race + python/js 语法检查
-make pack        # 打包扩展 zip
-make skin        # 重新生成内置的 4 套皮肤
+make deb         # 构建 .deb
+make skin        # 重新生成内置皮肤（default 主题；鲸鱼女仆用 tools/gen_whale_skin.py）
 ```
 
 ```
 mnemo-pet/
 ├─ petd/               核心（Go，仅标准库）
-│  └─ internal/        proto hub core rules skin wardrobe state config pluginhost api
+│  └─ internal/        proto hub core rules skin wardrobe state config pluginhost api sock
 ├─ extension/          GNOME Shell 扩展（ESM，GNOME 46+）
 ├─ plugins/            _sdk reminder sysmon brain-mnemo（Python，仅标准库）
-├─ skins/              default night christmas halloween（pet.json + PNG）
-├─ tools/              fake_render.py  gen_default_skin.py
+├─ skins/              两个主题共 11 套皮肤（pet.json + PNG）
+├─ packaging/          systemd 用户服务、.deb 构建脚本
+├─ tools/              fake_render.py  gen_default_skin.py  gen_whale_skin.py
 ├─ docs/               PROTOCOL.md PLUGINS.md SKINS.md
-├─ Dockerfile  docker-compose.yml  .env.example  install.sh  Makefile
-└─ .github/workflows/  ci.yml  docker.yml
+└─ Makefile  .github/workflows/ci.yml
 ```
 
 ## 路线图
