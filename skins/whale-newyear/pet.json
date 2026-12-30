@@ -1,6 +1,7 @@
 {
   "name": "whale-newyear",
-  "label": "鲸鱼 · 新年",
+  "label": "新年",
+  "theme": "whale",
   "size": [
     128,
     128

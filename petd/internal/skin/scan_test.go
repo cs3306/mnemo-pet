@@ -48,3 +48,28 @@ func TestScanBadScheduleIsIgnoredBadSkinSkipped(t *testing.T) {
 		t.Fatalf("want a warning for the schedule and the broken skin, got %v", lib.Warnings)
 	}
 }
+
+func TestThemesGroupSkinsAndPickBase(t *testing.T) {
+	root := t.TempDir()
+	mk := func(name, extra string) {
+		dir := filepath.Join(root, name)
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "pet.json"), []byte(`{"name":"`+name+`","size":[8,8],`+extra+`"anims":{"idle":{"frames":["a.png"],"fps":1,"loop":true}}}`), 0o644)
+	}
+	mk("default", ``)
+	mk("night", `"when":{"from":"22:00","to":"07:00"},`)
+	mk("cat-xmas", `"theme":"cat","when":{"holidays":["christmas"]},`)
+	mk("cat", `"theme":"cat","theme_label":"小猫",`)
+	mk("cat-night", `"theme":"cat","when":{"from":"22:00","to":"07:00"},`)
+	ths := Scan([]string{root}).Themes()
+	if len(ths) != 2 || ths[0].ID != "default" || ths[1].ID != "cat" {
+		t.Fatalf("default theme first: %+v", ths)
+	}
+	cat := ths[1]
+	if cat.Label != "小猫" || cat.Base != "cat" || cat.Skins[0] != "cat" || len(cat.Skins) != 3 {
+		t.Fatalf("%+v", cat)
+	}
+	if ths[0].Skins[0] != "default" || len(ths[0].Skins) != 2 { // skins without a theme join "default"
+		t.Fatalf("%+v", ths[0])
+	}
+}

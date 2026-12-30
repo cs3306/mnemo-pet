@@ -1,6 +1,7 @@
 {
   "name": "halloween",
   "label": "万圣节",
+  "theme": "default",
   "size": [
     128,
     128

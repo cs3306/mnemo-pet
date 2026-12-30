@@ -3,7 +3,6 @@ package core
 import (
 	"log/slog"
 	"sort"
-	"strings"
 
 	"mnemo-pet/internal/proto"
 	"mnemo-pet/internal/state"
@@ -124,49 +123,6 @@ func (c *Core) channelList() []ChannelInfo {
 	var out []ChannelInfo
 	for _, g := range groups {
 		out = append(out, byGroup[g]...)
-	}
-	return out
-}
-
-// channelMenus builds the "what the pet says" menu. Groups named "<machine> · <topic>"
-// (sysmon on several machines) get one collapsible entry per machine, so the menu
-// stays short; everything else (reminders, greetings) goes under "提醒与问候", listed first.
-func (c *Core) channelMenus() []proto.MenuItem {
-	type section struct {
-		label string
-		kids  []proto.MenuItem
-		last  string
-	}
-	var order []string
-	secs := map[string]*section{}
-	for _, ch := range c.channelList() {
-		machine, topic := "", ch.Group
-		if i := strings.Index(ch.Group, " · "); i > 0 {
-			machine, topic = ch.Group[:i], ch.Group[i+len(" · "):]
-		}
-		sec := secs[machine]
-		if sec == nil {
-			label := "提醒与问候"
-			if machine != "" {
-				label = machine + " · 说话内容"
-			}
-			sec = &section{label: label, last: "\x00"}
-			secs[machine] = sec
-			if machine == "" {
-				order = append([]string{machine}, order...)
-			} else {
-				order = append(order, machine)
-			}
-		}
-		if topic != sec.last {
-			sec.kids = append(sec.kids, proto.MenuItem{Type: "header", Label: topic})
-			sec.last = topic
-		}
-		sec.kids = append(sec.kids, proto.MenuItem{ID: "channel:" + ch.ID, Type: "switch", Label: ch.Label, Checked: ch.Enabled})
-	}
-	out := make([]proto.MenuItem, 0, len(order))
-	for _, m := range order {
-		out = append(out, proto.MenuItem{Label: secs[m].label, Children: secs[m].kids})
 	}
 	return out
 }

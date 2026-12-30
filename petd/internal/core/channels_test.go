@@ -94,34 +94,41 @@ func TestRuleChannelRegisteredAndGated(t *testing.T) {
 	}
 }
 
-func TestChannelMenuGroupsWithHeaders(t *testing.T) {
+func TestChannelMenuGroupsAreSubmenus(t *testing.T) {
 	c, _, _ := newTestCore(t, `[]`)
 	c.registerChannel(proto.Channel{ID: "a", Label: "A", Group: "G1", Default: true})
 	c.registerChannel(proto.Channel{ID: "b", Label: "B", Group: "G2"})
 	ms := c.channelMenus()
-	if len(ms) != 1 {
+	if len(ms) != 1 || ms[0].Label != "提醒" || len(ms[0].Children) != 2 {
 		t.Fatalf("%+v", ms)
 	}
-	m := ms[0]
-	if len(m.Children) != 4 || m.Children[0].Type != "header" || m.Children[1].Type != "switch" || !m.Children[1].Checked || m.Children[3].Checked {
-		t.Fatalf("%+v", m)
+	g1, g2 := ms[0].Children[0], ms[0].Children[1]
+	if g1.Label != "G1（1/1）" || g2.Label != "G2（0/1）" {
+		t.Fatalf("%q %q", g1.Label, g2.Label)
+	}
+	if k := g1.Children[0]; k.Type != "switch" || !k.Checked || k.ID != "channel:a" {
+		t.Fatalf("%+v", k)
+	}
+	if g2.Children[0].Checked {
+		t.Fatal("b is off by default")
 	}
 }
 
-func TestChannelMenuOneEntryPerMachine(t *testing.T) {
+func TestChannelMenuCategories(t *testing.T) {
 	c, _, _ := newTestCore(t, `[]`)
-	c.registerChannel(proto.Channel{ID: "a", Label: "A", Group: "互动", Default: true})
-	c.registerChannel(proto.Channel{ID: "b", Label: "B", Group: "homelab · 系统播报"})
-	c.registerChannel(proto.Channel{ID: "c", Label: "C", Group: "homelab · 系统告警"})
-	c.registerChannel(proto.Channel{ID: "d", Label: "D", Group: "S600 · 系统播报"})
+	c.registerChannel(proto.Channel{ID: "c", Label: "C", Group: "系统/播报"})
+	c.registerChannel(proto.Channel{ID: "a", Label: "A", Group: "提醒/生活", Default: true})
+	c.registerChannel(proto.Channel{ID: "z", Label: "Z", Group: "其它"})
 	ms := c.channelMenus()
-	if len(ms) != 3 || ms[0].Label != "提醒与问候" {
-		t.Fatalf("%+v", ms)
-	}
+	var got []string
 	for _, m := range ms {
-		if m.Label == "homelab · 说话内容" && (len(m.Children) != 4 || m.Children[0].Label != "系统告警" && m.Children[0].Label != "系统播报") {
-			t.Fatalf("%+v", m)
-		}
+		got = append(got, m.Label)
+	}
+	if len(got) != 2 || got[0] != "提醒" || got[1] != "系统" {
+		t.Fatalf("category order %v", got)
+	}
+	if k := ms[0].Children; len(k) != 2 || k[0].Label != "生活（1/1）" || k[1].Label != "其它（0/1）" {
+		t.Fatalf("a group-less channel lands in 提醒 ▸ 其它: %+v", k)
 	}
 }
 

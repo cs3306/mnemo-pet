@@ -18,10 +18,15 @@ type Anim struct {
 }
 
 type Manifest struct {
-	Name  string          `json:"name"`
-	Label string          `json:"label,omitempty"` // display name in the menu
-	Size  [2]int          `json:"size"`
-	Anims map[string]Anim `json:"anims"`
+	Name  string `json:"name"`
+	Label string `json:"label,omitempty"` // display name in the menu
+	// Theme groups skins that belong together (one character with its seasonal /
+	// night variants). Skins without a theme all belong to "default". ThemeLabel
+	// (set on any skin of the theme, normally the base one) names the theme in menus.
+	Theme      string          `json:"theme,omitempty"`
+	ThemeLabel string          `json:"theme_label,omitempty"`
+	Size       [2]int          `json:"size"`
+	Anims      map[string]Anim `json:"anims"`
 
 	// A skin may carry its own schedule: drop the folder in and it wears itself
 	// at the right time. Priority defaults to 10 when When is set.
@@ -73,6 +78,17 @@ func Fallback() *Manifest {
 		m.Anims[n] = Anim{Loop: loop[n], FPS: 4}
 	}
 	return m
+}
+
+// DefaultTheme is the theme of skins that do not declare one.
+const DefaultTheme = "default"
+
+// ThemeID returns the theme the skin belongs to.
+func (m *Manifest) ThemeID() string {
+	if m.Theme == "" {
+		return DefaultTheme
+	}
+	return m.Theme
 }
 
 func (m *Manifest) Has(name string) bool { _, ok := m.Anims[name]; return ok }
@@ -141,4 +157,75 @@ func Scan(dirs []string) *Library {
 	}
 	sort.Strings(lib.Order)
 	return lib
+}
+
+// Theme is a group of skins: a base look plus variants that wear themselves by schedule.
+type Theme struct {
+	ID    string
+	Label string
+	Base  string   // the skin worn when no variant's schedule applies
+	Skins []string // the base skin first, then the others by name
+}
+
+// Themes lists the themes found, the default one first, then by id.
+func (l *Library) Themes() []Theme {
+	byID := map[string]*Theme{}
+	var ids []string
+	for _, n := range l.Order {
+		m := l.Skins[n].Manifest
+		id := m.ThemeID()
+		t := byID[id]
+		if t == nil {
+			t = &Theme{ID: id}
+			byID[id] = t
+			ids = append(ids, id)
+		}
+		t.Skins = append(t.Skins, n)
+		if m.ThemeLabel != "" && t.Label == "" {
+			t.Label = m.ThemeLabel
+		}
+	}
+	sort.SliceStable(ids, func(i, j int) bool {
+		if (ids[i] == DefaultTheme) != (ids[j] == DefaultTheme) {
+			return ids[i] == DefaultTheme
+		}
+		return ids[i] < ids[j]
+	})
+	out := make([]Theme, 0, len(ids))
+	for _, id := range ids {
+		t := byID[id]
+		t.Base = t.Skins[0]
+		for _, n := range t.Skins {
+			if n == id {
+				t.Base = n
+				break
+			}
+			if l.Skins[n].Manifest.When == nil && l.Skins[t.Base].Manifest.When != nil {
+				t.Base = n
+			}
+		}
+		if t.Label == "" {
+			t.Label = l.Skins[t.Base].Label
+		}
+		// base look first, the variants after it
+		ordered := []string{t.Base}
+		for _, n := range t.Skins {
+			if n != t.Base {
+				ordered = append(ordered, n)
+			}
+		}
+		t.Skins = ordered
+		out = append(out, *t)
+	}
+	return out
+}
+
+// Theme returns the theme with the given id.
+func (l *Library) Theme(id string) (Theme, bool) {
+	for _, t := range l.Themes() {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return Theme{}, false
 }

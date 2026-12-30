@@ -1,6 +1,7 @@
 {
   "name": "whale-night",
-  "label": "鲸鱼 · 夜晚",
+  "label": "夜晚",
+  "theme": "whale",
   "size": [
     128,
     128

@@ -358,13 +358,13 @@ ALL_MONTHS = list(range(1, 13))
 
 THEMES = [
     # name, label, paint, tint, when, priority
-    ("whale", "鲸鱼女仆", None, None, {"months": ALL_MONTHS}, 15),
-    ("whale-night", "鲸鱼 · 夜晚", paint_night, (0.8, 0.86, 1.0), {"from": "22:00", "to": "07:00"}, 20),
-    ("whale-christmas", "鲸鱼 · 圣诞", paint_santa, None, {"holidays": ["christmas"]}, 40),
-    ("whale-halloween", "鲸鱼 · 万圣节", paint_witch_bat, None, {"holidays": ["halloween"]}, 40),
-    ("whale-midautumn", "鲸鱼 · 中秋", paint_bunny, None, {"holidays": ["mid_autumn"]}, 40),
-    ("whale-springfestival", "鲸鱼 · 春节", paint_spring, None, {"holidays": ["lunar_new_year"]}, 40),
-    ("whale-newyear", "鲸鱼 · 新年", paint_party, None, {"holidays": ["new_year"]}, 41),
+    ("whale", "常规", None, None, {"months": ALL_MONTHS}, 15),
+    ("whale-night", "夜晚", paint_night, (0.8, 0.86, 1.0), {"from": "22:00", "to": "07:00"}, 20),
+    ("whale-christmas", "圣诞", paint_santa, None, {"holidays": ["christmas"]}, 40),
+    ("whale-halloween", "万圣节", paint_witch_bat, None, {"holidays": ["halloween"]}, 40),
+    ("whale-midautumn", "中秋", paint_bunny, None, {"holidays": ["mid_autumn"]}, 40),
+    ("whale-springfestival", "春节", paint_spring, None, {"holidays": ["lunar_new_year"]}, 40),
+    ("whale-newyear", "新年", paint_party, None, {"holidays": ["new_year"]}, 41),
 ]
 
 
@@ -495,15 +495,16 @@ def write_skin(out_dir, name, label, S, f, base, when, prio, hat):
             gen(anim, i, n).save(os.path.join(out_dir, fn), optimize=True)
             frames.append(fn)
         anims[anim] = {"frames": frames, "fps": spec["fps"], "loop": spec["loop"]}
-    manifest = {
-        "name": name,
-        "label": label,
+    manifest = {"name": name, "label": label, "theme": "whale"}
+    if name == "whale":
+        manifest["theme_label"] = "鲸鱼女仆"
+    manifest.update({
         "size": [SIZE, SIZE],
         "bubble_anchor": [0.5, 0.06 if hat else round((FEET - SPRITE_H) / SIZE + 0.02, 2)],
         "when": when,
         "priority": prio,
         "anims": anims,
-    }
+    })
     with open(os.path.join(out_dir, "pet.json"), "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, ensure_ascii=False, indent=2)
         fh.write("\n")

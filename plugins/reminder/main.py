@@ -10,18 +10,24 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "_sdk"))
 from petplugin import Plugin, log  # noqa: E402
 
-GROUP = "提醒"
+# Menu: 提醒 ▸ <group> ▸ switch. Every reminder may set "group"; otherwise daily ones go to
+# 生活 and interval ones to 健康. Everything is OFF by default: switch on what you want
+# (or edit reminders.json, which is re-read every minute).
+GROUP_DAILY = "提醒/生活"
+GROUP_INTERVAL = "提醒/健康"
+GROUP_WORK = "提醒/工作与学习"
 
-# Every item may have "id" and "label". Each becomes a switch under "提醒与问候 → 提醒"
-# (channel reminder.<id>), so the user can mute single reminders from the menu.
-# "enabled" here is the default state of that switch.
 DEFAULT = {
     "daily": [
+        {"id": "morning", "label": "早安问候 08:00", "enabled": False, "at": "08:00", "say": "早上好~今天也要加油", "anim": "wave", "sound": "notify"},
         {"id": "lunch", "label": "午饭提醒 12:00", "enabled": False, "at": "12:00", "say": "中午啦，该吃饭了", "anim": "wave", "sound": "alarm"},
+        {"id": "dinner", "label": "晚饭提醒 18:30", "enabled": False, "at": "18:30", "say": "该吃晚饭啦", "anim": "wave", "sound": "alarm"},
         {"id": "bedtime", "label": "睡觉提醒 23:30", "enabled": False, "at": "23:30", "say": "该睡觉啦", "anim": "sit", "sound": "alarm"},
     ],
     "interval": [
+        {"id": "water", "label": "喝水提醒（每 60 分钟）", "enabled": False, "every_min": 60, "say": "喝口水吧", "anim": "happy", "sound": "notify"},
         {"id": "stretch", "label": "久坐活动提醒（每 50 分钟）", "enabled": False, "every_min": 50, "say": "坐太久了，起来活动一下吧", "anim": "wave", "sound": "notify"},
+        {"id": "eyes", "label": "护眼提醒（每 20 分钟）", "enabled": False, "every_min": 20, "say": "看看远处，放松 20 秒眼睛", "anim": "think", "sound": "notify"},
     ],
     "pomodoro": {"work_min": 25, "break_min": 5},
 }
@@ -41,9 +47,10 @@ def declare_channels():
     for kind in ("daily", "interval"):
         for i, item in enumerate(cfg.get(kind, [])):
             default_label = item.get("say", item_id(kind, i, item))[:20]
+            group = item.get("group") or (GROUP_DAILY if kind == "daily" else GROUP_INTERVAL)
             p.channel("reminder." + item_id(kind, i, item), item.get("label", default_label),
-                      GROUP, item.get("enabled", True))
-    p.channel("reminder.pomodoro", "番茄钟播报", GROUP, True)
+                      group, item.get("enabled", True))  # user items default to on; shipped ones say false
+    p.channel("reminder.pomodoro", "番茄钟播报", GROUP_WORK, True)
 
 
 def reload_cfg():

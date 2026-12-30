@@ -1,6 +1,7 @@
 {
   "name": "whale-christmas",
-  "label": "鲸鱼 · 圣诞",
+  "label": "圣诞",
+  "theme": "whale",
   "size": [
     128,
     128

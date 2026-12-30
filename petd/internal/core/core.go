@@ -53,8 +53,17 @@ type Snapshot struct {
 	EventsHandled uint64 `json:"events_handled"`
 
 	SkinMode string        `json:"skin_mode"`
+	Theme    string        `json:"theme,omitempty"`
+	Themes   []ThemeInfo   `json:"themes,omitempty"`
 	Skins    []SkinInfo    `json:"skins,omitempty"`
 	Channels []ChannelInfo `json:"channels,omitempty"`
+}
+
+// ThemeInfo is one theme (a character with its variants) as shown in the API.
+type ThemeInfo struct {
+	ID    string   `json:"id"`
+	Label string   `json:"label"`
+	Skins []string `json:"skins"`
 }
 
 // SkinInfo is one installed skin as shown in the API.
@@ -198,6 +207,10 @@ func (c *Core) publish() {
 	if c.wd != nil {
 		for _, n := range c.wd.lib.Order {
 			s.Skins = append(s.Skins, SkinInfo{Name: n, Label: c.wd.lib.Skins[n].Label})
+		}
+		s.Theme = c.curTheme()
+		for _, t := range c.wd.lib.Themes() {
+			s.Themes = append(s.Themes, ThemeInfo{ID: t.ID, Label: t.Label, Skins: t.Skins})
 		}
 	}
 	s.Channels = c.channelList()
@@ -551,11 +564,7 @@ func (c *Core) sendMenu() {
 	if c.sink.HasBrain() {
 		items = append(items, proto.MenuItem{ID: "chat", Label: "聊天…", Local: "chat"})
 	}
-	if m, ok := c.skinMenu(); ok {
-		items = append(items, m)
-	}
-	items = append(items, c.channelMenus()...)
-	items = append(items, c.menu...)
+	items = append(items, c.mainMenu()...)
 	c.publish()
 	c.sink.Render(map[string]any{"t": "menu", "items": items})
 }

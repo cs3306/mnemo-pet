@@ -16,7 +16,8 @@ const (
 
 type State struct {
 	SkinMode string          `json:"skin_mode"`
-	Skin     string          `json:"skin,omitempty"`
+	Skin     string          `json:"skin,omitempty"`  // pinned skin (manual mode)
+	Theme    string          `json:"theme,omitempty"` // chosen theme ("" = the one of config.skin)
 	Channels map[string]bool `json:"channels,omitempty"`
 }
 

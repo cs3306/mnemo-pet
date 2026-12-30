@@ -1,6 +1,7 @@
 {
   "name": "whale-springfestival",
-  "label": "鲸鱼 · 春节",
+  "label": "春节",
+  "theme": "whale",
   "size": [
     128,
     128

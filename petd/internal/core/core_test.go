@@ -217,7 +217,7 @@ func TestMenuLifecycle(t *testing.T) {
 	c.setMenu("p", true, proto.MenuItem{ID: "a", Label: "A", Plugin: "p"})
 	c.setMenu("p", true, proto.MenuItem{ID: "a", Label: "A2", Plugin: "p"}) // replace
 	items := s.last("menu")["items"].([]proto.MenuItem)
-	if len(items) != 1 || items[0].Label != "A2" {
+	if len(items) != 1 || items[0].Label != "工具" || len(items[0].Children) != 1 || items[0].Children[0].Label != "A2" {
 		t.Fatalf("%+v", items)
 	}
 	c.setMenu("p", false, proto.MenuItem{ID: "a", Plugin: "p"})

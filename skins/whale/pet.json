@@ -1,6 +1,8 @@
 {
   "name": "whale",
-  "label": "鲸鱼女仆",
+  "label": "常规",
+  "theme": "whale",
+  "theme_label": "鲸鱼女仆",
   "size": [
     128,
     128

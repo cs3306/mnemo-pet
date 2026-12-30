@@ -170,7 +170,7 @@ def night_cap(d, cx, top, bw, tilt):
 
 # name -> (palette overrides, accessory, label, when, priority, bubble_anchor_y)
 THEMES = {
-    "default": ({}, None, "麻糬", None, None, 0.27),
+    "default": ({}, None, "常规", None, None, 0.27),
     "night": ({"BODY": (218, 214, 246, 255), "BODY_SHADE": (186, 180, 228, 255), "PINK": (240, 170, 200, 255)},
               night_cap, "夜晚", {"from": "22:00", "to": "07:00"}, 10, 0.2),
     "christmas": ({}, santa_hat, "圣诞", {"holidays": ["christmas"]}, 30, 0.2),
@@ -313,7 +313,10 @@ def main():
         for f in os.listdir(out):
             if f.endswith(".png"):
                 os.remove(os.path.join(out, f))
-        manifest = {"name": theme, "label": label, "size": [W, H], "bubble_anchor": [0.5, anchor_y]}
+        manifest = {"name": theme, "label": label, "theme": "default"}
+        if theme == "default":
+            manifest["theme_label"] = "麻糬"
+        manifest.update({"size": [W, H], "bubble_anchor": [0.5, anchor_y]})
         if when:
             manifest["when"] = when
             manifest["priority"] = prio

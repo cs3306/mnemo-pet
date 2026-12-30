@@ -46,7 +46,7 @@ func (s *Server) Handler() http.Handler {
 	})
 	mux.HandleFunc("/api/skins", func(w http.ResponseWriter, r *http.Request) {
 		sn := s.Core.Snapshot()
-		writeJSON(w, 200, map[string]any{"mode": sn.SkinMode, "current": sn.Skin, "skins": sn.Skins})
+		writeJSON(w, 200, map[string]any{"mode": sn.SkinMode, "current": sn.Skin, "theme": sn.Theme, "themes": sn.Themes, "skins": sn.Skins})
 	})
 	mux.HandleFunc("/api/skin", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -54,8 +54,9 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		var req struct {
-			Skin string `json:"skin"`
-			Auto bool   `json:"auto"`
+			Skin  string `json:"skin"`
+			Theme string `json:"theme"`
+			Auto  bool   `json:"auto"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 			http.Error(w, "bad json", http.StatusBadRequest)
@@ -64,13 +65,18 @@ func (s *Server) Handler() http.Handler {
 		switch {
 		case req.Auto:
 			s.Core.AutoSkin()
+		case req.Theme != "":
+			if !s.Core.SetTheme(req.Theme) {
+				http.Error(w, "unknown theme", http.StatusNotFound)
+				return
+			}
 		case req.Skin != "":
 			if !s.Core.SetSkin(req.Skin) {
 				http.Error(w, "unknown skin", http.StatusNotFound)
 				return
 			}
 		default:
-			http.Error(w, `need {"skin":name} or {"auto":true}`, http.StatusBadRequest)
+			http.Error(w, `need {"skin":name}, {"theme":id} or {"auto":true}`, http.StatusBadRequest)
 			return
 		}
 		writeJSON(w, 200, map[string]any{"ok": true})

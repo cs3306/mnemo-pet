@@ -1,6 +1,7 @@
 {
   "name": "night",
   "label": "夜晚",
+  "theme": "default",
   "size": [
     128,
     128

@@ -1,6 +1,7 @@
 {
   "name": "whale-midautumn",
-  "label": "鲸鱼 · 中秋",
+  "label": "中秋",
+  "theme": "whale",
   "size": [
     128,
     128

@@ -112,9 +112,10 @@ func (c *Core) autoSkin() string {
 		entries = append(entries, e)
 	}
 	if w.file.UseSkinSchedules == nil || *w.file.UseSkinSchedules {
+		theme := c.curTheme()
 		for _, n := range w.lib.Order {
 			m := w.lib.Skins[n].Manifest
-			if m.When == nil {
+			if m.When == nil || m.ThemeID() != theme { // schedules only apply within the chosen theme
 				continue
 			}
 			p := m.Priority
@@ -147,7 +148,63 @@ func (c *Core) wantedSkin() string {
 	if a := c.autoSkin(); a != "" {
 		return a
 	}
+	return c.themeBase(c.curTheme())
+}
+
+// curTheme is the theme in use: the user's choice, else the theme of config.skin.
+func (c *Core) curTheme() string {
+	if c.wd == nil {
+		return skin.DefaultTheme
+	}
+	if t := c.store.Get().Theme; t != "" {
+		if _, ok := c.wd.lib.Theme(t); ok {
+			return t
+		}
+	}
+	if i := c.wd.lib.Skins[c.cfg.Skin]; i != nil {
+		return i.Manifest.ThemeID()
+	}
+	return skin.DefaultTheme
+}
+
+// themeBase is the skin worn in a theme when no scheduled variant applies.
+func (c *Core) themeBase(theme string) string {
+	if c.wd != nil {
+		if i := c.wd.lib.Skins[c.cfg.Skin]; i != nil && i.Manifest.ThemeID() == theme {
+			return c.cfg.Skin
+		}
+		if t, ok := c.wd.lib.Theme(theme); ok {
+			return t.Base
+		}
+	}
 	return c.cfg.Skin
+}
+
+// SetTheme switches to a theme and returns to schedule-driven variants. False = unknown theme.
+func (c *Core) SetTheme(id string) bool {
+	done := make(chan bool, 1)
+	c.do(func() { done <- c.chooseTheme(id) })
+	select {
+	case ok := <-done:
+		return ok
+	case <-time.After(2 * time.Second):
+		return false
+	}
+}
+
+func (c *Core) chooseTheme(id string) bool {
+	if c.wd == nil {
+		return false
+	}
+	if _, ok := c.wd.lib.Theme(id); !ok {
+		return false
+	}
+	if err := c.store.Update(func(s *state.State) { s.Theme, s.SkinMode, s.Skin = id, state.ModeAuto, "" }); err != nil {
+		slog.Warn("saving state failed", "err", err)
+	}
+	c.evalSkin(false)
+	c.sendMenu()
+	return true
 }
 
 // evalSkin switches skin if the wanted one differs from the worn one.
@@ -211,7 +268,8 @@ func (c *Core) pinSkin(name string) bool {
 	if c.wd == nil || c.wd.lib.Skins[name] == nil {
 		return false
 	}
-	if err := c.store.Update(func(s *state.State) { s.SkinMode, s.Skin = state.ModeManual, name }); err != nil {
+	theme := c.wd.lib.Skins[name].Manifest.ThemeID()
+	if err := c.store.Update(func(s *state.State) { s.SkinMode, s.Skin, s.Theme = state.ModeManual, name, theme }); err != nil {
 		slog.Warn("saving state failed", "err", err)
 	}
 	c.evalSkin(false)
@@ -228,31 +286,12 @@ func (c *Core) unpinSkin() {
 	c.sendMenu()
 }
 
-// skinMenu builds the "皮肤" submenu.
-func (c *Core) skinMenu() (proto.MenuItem, bool) {
-	if c.wd == nil || len(c.wd.lib.Skins) < 2 {
-		return proto.MenuItem{}, false
-	}
-	st := c.store.Get()
-	auto := "自动（按计划）"
-	if st.SkinMode == state.ModeAuto {
-		auto = "● " + auto
-	}
-	kids := []proto.MenuItem{{ID: "skin:auto", Label: auto}}
-	for _, n := range c.wd.lib.Order {
-		l := c.wd.lib.Skins[n].Label
-		if n == c.curSkin {
-			l = "● " + l
-		}
-		kids = append(kids, proto.MenuItem{ID: "skin:" + n, Label: l})
-	}
-	return proto.MenuItem{Label: "皮肤", Children: kids}, true
-}
-
 // handleMenuClick consumes core-owned menu ids; returns true if consumed.
 func (c *Core) handleMenuClick(ev proto.Event) bool {
 	id := str(ev.Data["id"])
 	switch {
+	case strings.HasPrefix(id, "theme:"):
+		c.chooseTheme(strings.TrimPrefix(id, "theme:"))
 	case id == "skin:auto":
 		c.unpinSkin()
 	case strings.HasPrefix(id, "skin:"):

@@ -155,17 +155,113 @@ func TestSunScheduleNeedsLocation(t *testing.T) {
 	}
 }
 
-func TestSkinMenuShape(t *testing.T) {
+func menuByLabel(items []proto.MenuItem, label string) *proto.MenuItem {
+	for i := range items {
+		if items[i].Label == label {
+			return &items[i]
+		}
+	}
+	return nil
+}
+
+func TestAppearanceMenuShape(t *testing.T) {
 	c, s, _, _ := wardrobeCore(t, "")
 	c.handle(proto.Event{Name: "connected"})
 	items := s.last("menu")["items"].([]proto.MenuItem)
-	var sk *proto.MenuItem
-	for i := range items {
-		if items[i].Label == "皮肤" {
-			sk = &items[i]
+	ap := menuByLabel(items, "外观")
+	if ap == nil || len(ap.Children) != 2 { // auto + manual pick (one theme: no "主题" entry)
+		t.Fatalf("appearance submenu wrong: %+v", ap)
+	}
+	if ap.Children[0].ID != "skin:auto" || len(ap.Children[1].Children) != 3 {
+		t.Fatalf("%+v", ap.Children)
+	}
+}
+
+// Two characters: "default" (base + night variant) and "whale" (base + christmas variant).
+func themedCore(t *testing.T) (*Core, *fakeSink, *clock) {
+	t.Helper()
+	root := t.TempDir()
+	writeSkin(t, root, "default", map[string]any{"theme": "default", "theme_label": "麻糬"})
+	writeSkin(t, root, "night", map[string]any{"theme": "default", "when": map[string]any{"from": "22:00", "to": "07:00"}})
+	writeSkin(t, root, "whale", map[string]any{"theme": "whale", "theme_label": "鲸鱼女仆"})
+	writeSkin(t, root, "whale-night", map[string]any{"theme": "whale", "when": map[string]any{"from": "22:00", "to": "07:00"}, "priority": 20})
+	writeSkin(t, root, "whale-xmas", map[string]any{"theme": "whale", "when": map[string]any{"holidays": []string{"christmas"}}, "priority": 40})
+	c, s, clk := newTestCore(t, `[]`)
+	c.cfg.Skin = "default"
+	c.curSkin = "default"
+	c.configure(Options{Store: state.Memory(), SkinDirs: []string{root}})
+	return c, s, clk
+}
+
+func TestThemeRestrictsScheduleToItsOwnVariants(t *testing.T) {
+	c, _, clk := themedCore(t)
+	c.handle(proto.Event{Name: "connected"})
+	clk.t = time.Date(2026, 3, 1, 23, 0, 0, 0, time.UTC)
+	c.evalSkin(false)
+	if c.curSkin != "night" {
+		t.Fatalf("night variant of the default theme, got %s", c.curSkin)
+	}
+	c.handle(proto.Event{Name: "menu.click", Data: map[string]any{"id": "theme:whale"}})
+	if c.curSkin != "whale-night" || c.store.Get().SkinMode != state.ModeAuto {
+		t.Fatalf("whale theme at night → whale-night (auto), got %s %+v", c.curSkin, c.store.Get())
+	}
+	clk.t = time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	c.evalSkin(false)
+	if c.curSkin != "whale-xmas" {
+		t.Fatalf("holiday variant of the chosen theme, got %s", c.curSkin)
+	}
+	clk.t = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	c.evalSkin(false)
+	if c.curSkin != "whale" {
+		t.Fatalf("no variant applies → theme base, got %s", c.curSkin)
+	}
+}
+
+func TestPinningASkinRemembersItsTheme(t *testing.T) {
+	c, _, clk := themedCore(t)
+	c.handle(proto.Event{Name: "menu.click", Data: map[string]any{"id": "skin:whale-night"}})
+	if c.curSkin != "whale-night" || c.store.Get().Theme != "whale" {
+		t.Fatalf("%s %+v", c.curSkin, c.store.Get())
+	}
+	clk.t = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	c.handle(proto.Event{Name: "menu.click", Data: map[string]any{"id": "skin:auto"}})
+	if c.curSkin != "whale" {
+		t.Fatalf("auto must continue inside the theme of the pinned skin, got %s", c.curSkin)
+	}
+	if c.SetTheme("nope") {
+		t.Fatal("unknown theme must be refused")
+	}
+}
+
+func TestMenuHasFewTopLevelEntries(t *testing.T) {
+	c, s, _ := themedCore(t)
+	c.registerChannel(proto.Channel{ID: "a", Label: "A", Group: "提醒/生活", Default: true})
+	c.registerChannel(proto.Channel{ID: "b", Label: "B", Group: "提醒/生活"})
+	c.registerChannel(proto.Channel{ID: "c", Label: "C", Group: "系统/告警", Default: true})
+	c.registerChannel(proto.Channel{ID: "d", Label: "D", Group: "旧分组"}) // no "/": goes under 提醒
+	c.setMenu("x", true, proto.MenuItem{ID: "m1", Label: "M1"})
+	c.setMenu("x", true, proto.MenuItem{ID: "m2", Label: "M2"})
+	c.sendMenu()
+	items := s.last("menu")["items"].([]proto.MenuItem)
+	var labels []string
+	for _, it := range items {
+		labels = append(labels, it.Label)
+	}
+	want := []string{"外观", "提醒", "系统", "工具"}
+	if len(labels) != len(want) {
+		t.Fatalf("top level %v, want %v", labels, want)
+	}
+	for i := range want {
+		if labels[i] != want[i] {
+			t.Fatalf("top level %v, want %v", labels, want)
 		}
 	}
-	if sk == nil || len(sk.Children) != 4 { // auto + 3 skins
-		t.Fatalf("skin submenu wrong: %+v", sk)
+	rem := menuByLabel(items, "提醒")
+	life := menuByLabel(rem.Children, "生活（1/2）")
+	if life == nil || len(life.Children) != 2 || menuByLabel(rem.Children, "旧分组（0/1）") == nil {
+		t.Fatalf("reminder groups wrong: %+v", rem.Children)
+	}
+	if tools := menuByLabel(items, "工具"); len(tools.Children) != 2 {
+		t.Fatalf("%+v", tools)
 	}
 }

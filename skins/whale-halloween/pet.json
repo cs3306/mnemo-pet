@@ -1,6 +1,7 @@
 {
   "name": "whale-halloween",
-  "label": "鲸鱼 · 万圣节",
+  "label": "万圣节",
+  "theme": "whale",
   "size": [
     128,
     128

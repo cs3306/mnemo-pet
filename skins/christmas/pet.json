@@ -1,6 +1,7 @@
 {
   "name": "christmas",
   "label": "圣诞",
+  "theme": "default",
   "size": [
     128,
     128
