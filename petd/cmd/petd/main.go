@@ -43,6 +43,9 @@ func (b bridge) PluginMenu(p string, add bool, it proto.MenuItem) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "skin-from-image" {
+		os.Exit(skinFromImage(os.Args[2:]))
+	}
 	dataDir := flag.String("data", envOr("PET_DATA_DIR", config.DefaultDataDir()), "data directory (config.json, rules.json, plugin data)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	debug := flag.Bool("debug", os.Getenv("PET_DEBUG") != "", "debug logging")
