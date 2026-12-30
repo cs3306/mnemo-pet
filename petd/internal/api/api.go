@@ -3,13 +3,12 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
-	"strings"
 	"time"
 
 	"mnemo-pet/internal/core"
@@ -19,27 +18,10 @@ import (
 )
 
 type Server struct {
-	Token   string
 	Core    *core.Core
 	Hub     *hub.Hub
 	Plugins *pluginhost.Host
 	Version string
-}
-
-func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if s.Token != "" {
-			got := r.URL.Query().Get("token")
-			if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
-				got = strings.TrimPrefix(h, "Bearer ")
-			}
-			if subtle.ConstantTimeCompare([]byte(got), []byte(s.Token)) != 1 {
-				http.Error(w, "unauthorized", http.StatusUnauthorized)
-				return
-			}
-		}
-		next(w, r)
-	}
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -53,7 +35,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok\n")
 	})
-	mux.HandleFunc("/api/state", s.auth(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{
 			"version":  s.Version,
 			"pet":      s.Core.Snapshot(),
@@ -61,12 +43,12 @@ func (s *Server) Handler() http.Handler {
 			"managed":  s.Plugins.Statuses(),
 			"time_utc": time.Now().UTC().Format(time.RFC3339),
 		})
-	}))
-	mux.HandleFunc("/api/skins", s.auth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	mux.HandleFunc("/api/skins", func(w http.ResponseWriter, r *http.Request) {
 		sn := s.Core.Snapshot()
 		writeJSON(w, 200, map[string]any{"mode": sn.SkinMode, "current": sn.Skin, "skins": sn.Skins})
-	}))
-	mux.HandleFunc("/api/skin", s.auth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	mux.HandleFunc("/api/skin", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST only", http.StatusMethodNotAllowed)
 			return
@@ -92,11 +74,11 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"ok": true})
-	}))
-	mux.HandleFunc("/api/channels", s.auth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	mux.HandleFunc("/api/channels", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"channels": s.Core.Channels()})
-	}))
-	mux.HandleFunc("/api/channel", s.auth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	mux.HandleFunc("/api/channel", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST only", http.StatusMethodNotAllowed)
 			return
@@ -114,8 +96,8 @@ func (s *Server) Handler() http.Handler {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"ok": true})
-	}))
-	mux.HandleFunc("/api/act", s.auth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	mux.HandleFunc("/api/act", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST only", http.StatusMethodNotAllowed)
 			return
@@ -127,8 +109,8 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.Core.ActHTTP(a)
 		writeJSON(w, 202, map[string]string{"status": "accepted"})
-	}))
-	mux.HandleFunc("/api/event", s.auth(func(w http.ResponseWriter, r *http.Request) {
+	})
+	mux.HandleFunc("/api/event", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST only", http.StatusMethodNotAllowed)
 			return
@@ -140,9 +122,9 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.Core.Emit(ev)
 		writeJSON(w, 202, map[string]string{"status": "accepted"})
-	}))
+	})
 	// Server-sent events: everything the renderer is told. Handy for debugging.
-	mux.HandleFunc("/api/stream", s.auth(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/stream", func(w http.ResponseWriter, r *http.Request) {
 		fl, ok := w.(http.Flusher)
 		if !ok {
 			http.Error(w, "streaming unsupported", 500)
@@ -163,20 +145,27 @@ func (s *Server) Handler() http.Handler {
 				return
 			}
 		}
-	}))
+	})
 	return mux
 }
 
-func (s *Server) Serve(ctx context.Context, addr string) error {
-	srv := &http.Server{Addr: addr, Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
+// Serve answers HTTP on ln (a private Unix socket) until ctx ends.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	srv := &http.Server{
+		Handler:           s.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16,
+	}
 	go func() {
 		<-ctx.Done()
 		sc, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		srv.Shutdown(sc)
 	}()
-	slog.Info("http listening", "addr", addr)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	slog.Info("http listening", "addr", ln.Addr().String())
+	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		return err
 	}
 	return nil

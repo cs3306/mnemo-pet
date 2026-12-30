@@ -8,7 +8,6 @@ import (
 
 func TestFirstRunSeedsFiles(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("PET_TOKEN", "")
 	c, err := Load(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -25,8 +24,8 @@ func TestFirstRunSeedsFiles(t *testing.T) {
 
 func TestUserFileOverlaysDefaultsAndEnvWins(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"scale":2,"token":"a","behavior":{"wander":false}}`), 0o644)
-	t.Setenv("PET_TOKEN", "fromenv")
+	os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"scale":2,"token":"stale-key-ignored","behavior":{"wander":false}}`), 0o644)
+	t.Setenv("PET_SOCKET", "/tmp/x/pet.sock")
 	c, err := Load(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -37,8 +36,8 @@ func TestUserFileOverlaysDefaultsAndEnvWins(t *testing.T) {
 	if c.Behavior.WalkSpeed != 70 { // untouched default survives
 		t.Fatalf("defaults lost: %+v", c.Behavior)
 	}
-	if c.Token != "fromenv" {
-		t.Fatalf("env must win, got %q", c.Token)
+	if c.Socket != "/tmp/x/pet.sock" {
+		t.Fatalf("env must win, got %q", c.Socket)
 	}
 }
 

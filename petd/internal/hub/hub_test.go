@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -44,19 +45,21 @@ func (r *rec) PluginMenu(_ string, add bool, it proto.MenuItem) {
 	r.mu.Unlock()
 }
 
-func start(t *testing.T, token string) (*Hub, *rec, string) {
+func start(t *testing.T) (*Hub, *rec, string) {
 	t.Helper()
-	ln, _ := net.Listen("tcp", "127.0.0.1:0")
-	addr := ln.Addr().String()
-	ln.Close()
-	h := New(token, "test")
+	addr := filepath.Join(t.TempDir(), "p.sock")
+	ln, err := net.Listen("unix", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New("test")
 	r := &rec{}
 	h.SetHandler(r)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go h.Serve(ctx, addr)
+	go h.Serve(ctx, ln)
 	for i := 0; i < 50; i++ {
-		if c, err := net.Dial("tcp", addr); err == nil {
+		if c, err := net.Dial("unix", addr); err == nil {
 			c.Close()
 			break
 		}
@@ -72,7 +75,7 @@ type cli struct {
 
 func dial(t *testing.T, addr string, hello map[string]any) *cli {
 	t.Helper()
-	c, err := net.Dial("tcp", addr)
+	c, err := net.Dial("unix", addr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +110,7 @@ func waitFor(t *testing.T, f func() bool) {
 }
 
 func TestPluginRoutingAndPrefix(t *testing.T) {
-	h, r, addr := start(t, "")
+	h, r, addr := start(t)
 	p := dial(t, addr, map[string]any{"t": "hello", "role": "plugin", "name": "demo",
 		"subscribe": []string{"click", "time.*"}, "caps": []string{"brain"}})
 	if m := p.read(t); m["t"] != "welcome" {
@@ -142,15 +145,15 @@ func TestPluginRoutingAndPrefix(t *testing.T) {
 	}
 }
 
-func TestRenderAndTokenAndDuplicate(t *testing.T) {
-	h, r, addr := start(t, "sekret")
+func TestRenderAndDuplicate(t *testing.T) {
+	h, r, addr := start(t)
 
-	bad := dial(t, addr, map[string]any{"t": "hello", "role": "render", "token": "nope"})
+	bad := dial(t, addr, map[string]any{"t": "hello", "role": "bogus"})
 	if m := bad.read(t); m["t"] != "error" {
-		t.Fatalf("bad token must be rejected: %v", m)
+		t.Fatalf("unknown role must be rejected: %v", m)
 	}
 
-	rd := dial(t, addr, map[string]any{"t": "hello", "role": "render", "token": "sekret"})
+	rd := dial(t, addr, map[string]any{"t": "hello", "role": "render"})
 	if m := rd.read(t); m["t"] != "welcome" {
 		t.Fatalf("%v", m)
 	}
@@ -165,9 +168,9 @@ func TestRenderAndTokenAndDuplicate(t *testing.T) {
 		t.Fatalf("%v", m)
 	}
 
-	p1 := dial(t, addr, map[string]any{"t": "hello", "role": "plugin", "name": "dup", "token": "sekret"})
+	p1 := dial(t, addr, map[string]any{"t": "hello", "role": "plugin", "name": "dup"})
 	p1.read(t)
-	p2 := dial(t, addr, map[string]any{"t": "hello", "role": "plugin", "name": "dup", "token": "sekret"})
+	p2 := dial(t, addr, map[string]any{"t": "hello", "role": "plugin", "name": "dup"})
 	if m := p2.read(t); m["t"] != "error" {
 		t.Fatalf("duplicate plugin name must be rejected: %v", m)
 	}

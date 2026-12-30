@@ -5,7 +5,6 @@ package hub
 import (
 	"bufio"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"log/slog"
 	"net"
@@ -75,7 +74,6 @@ type PluginInfo struct {
 }
 
 type Hub struct {
-	token   string
 	version string
 	h       Handler
 
@@ -85,8 +83,8 @@ type Hub struct {
 	taps    map[chan []byte]struct{}
 }
 
-func New(token, version string) *Hub {
-	return &Hub{token: token, version: version, plugins: map[string]*Client{}, taps: map[chan []byte]struct{}{}}
+func New(version string) *Hub {
+	return &Hub{version: version, plugins: map[string]*Client{}, taps: map[chan []byte]struct{}{}}
 }
 
 func (h *Hub) SetHandler(x Handler) { h.h = x }
@@ -175,12 +173,13 @@ func (h *Hub) Tap() (<-chan []byte, func()) {
 
 // ---- server ---------------------------------------------------------------
 
-func (h *Hub) Serve(ctx context.Context, addr string) error {
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return err
-	}
+// maxClients bounds simultaneous connections (one renderer plus plugins).
+const maxClients = 64
+
+// Serve accepts connections on ln (a private Unix socket) until ctx ends.
+func (h *Hub) Serve(ctx context.Context, ln net.Listener) error {
 	slog.Info("hub listening", "addr", ln.Addr().String())
+	sem := make(chan struct{}, maxClients)
 	go func() { <-ctx.Done(); ln.Close() }()
 	for {
 		conn, err := ln.Accept()
@@ -190,7 +189,17 @@ func (h *Hub) Serve(ctx context.Context, addr string) error {
 			}
 			return err
 		}
-		go h.handle(ctx, conn)
+		select {
+		case sem <- struct{}{}:
+		default:
+			slog.Warn("too many connections, refusing one")
+			conn.Close()
+			continue
+		}
+		go func() {
+			defer func() { <-sem }()
+			h.handle(ctx, conn)
+		}()
 	}
 }
 
@@ -212,11 +221,6 @@ func (h *Hub) handle(ctx context.Context, conn net.Conn) {
 	var hello proto.In
 	if err := json.Unmarshal(sc.Bytes(), &hello); err != nil || hello.T != "hello" {
 		h.writeLine(conn, map[string]string{"t": "error", "msg": "first message must be hello"})
-		return
-	}
-	if h.token != "" && subtle.ConstantTimeCompare([]byte(hello.Token), []byte(h.token)) != 1 {
-		h.writeLine(conn, map[string]string{"t": "error", "msg": "bad token"})
-		slog.Warn("rejected connection: bad token", "remote", conn.RemoteAddr().String())
 		return
 	}
 	if hello.Role != "render" && hello.Role != "plugin" {

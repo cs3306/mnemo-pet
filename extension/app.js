@@ -6,10 +6,18 @@ import {Net} from './net.js';
 import {Pet} from './pet.js';
 import {Sensors} from './sensors.js';
 
-const DEFAULTS = {host: '127.0.0.1', port: 23817, token: '', render: 'auto'};
+const DEFAULTS = {render: 'auto'};
+
+// Same rule as petd: $XDG_RUNTIME_DIR/mnemo-pet/pet.sock (PET_SOCKET overrides).
+function socketPath() {
+    const env = GLib.getenv('PET_SOCKET');
+    if (env)
+        return env;
+    return GLib.build_filenamev([GLib.get_user_runtime_dir(), 'mnemo-pet', 'pet.sock']);
+}
 
 function readLocalConfig() {
-    // ~/.config/mnemo-pet/extension.json  {"host","port","token","render"}
+    // ~/.config/mnemo-pet/extension.json  {"render"}
     const path = GLib.build_filenamev([GLib.get_user_config_dir(), 'mnemo-pet', 'extension.json']);
     try {
         const [ok, bytes] = Gio.File.new_for_path(path).load_contents(null);
@@ -37,9 +45,7 @@ export class App {
         this._pet = new Pet(this._extPath, io);
         this._sensors = new Sensors(io);
         this._net = new Net({
-            host: cfg.host,
-            port: cfg.port,
-            token: cfg.token,
+            path: socketPath(),
             onMessage: m => this._onMessage(m),
             onUp: () => console.log('mnemo-pet: connected to petd'),
             onDown: () => {

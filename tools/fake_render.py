@@ -8,7 +8,7 @@ events on stdin:
     click | dblclick | drag_start | drag_end | idle [sec] | active [sec]
     focus <app> | notify <app> | text <message> | menu <id> | switch <id> <on|off> | event <name> [json] | quit
 
-Usage: python3 tools/fake_render.py [--host 127.0.0.1] [--port $PET_PORT] [--token T]
+Usage: python3 tools/fake_render.py [--socket PATH]
                                     [--skin skins/default] [--script "click;text hi"]
 """
 import argparse
@@ -20,24 +20,9 @@ import threading
 import time
 
 
-def default_port():
-    """PET_PORT from the environment, else from the repo's .env, else the fallback."""
-    if os.environ.get("PET_PORT"):
-        return int(os.environ["PET_PORT"])
-    try:
-        for line in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env")):
-            if line.startswith("PET_PORT=") and line.strip().split("=", 1)[1].isdigit():
-                return int(line.strip().split("=", 1)[1])
-    except OSError:
-        pass
-    return 23817
-
-
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=default_port())
-    ap.add_argument("--token", default=os.environ.get("PET_TOKEN", ""))
+    ap.add_argument("--socket", default=None, help="petd socket (default: $XDG_RUNTIME_DIR/mnemo-pet/pet.sock)")
     ap.add_argument("--skin", default=os.path.join(os.path.dirname(__file__), "..", "skins", "default"))
     ap.add_argument("--script", default="", help="semicolon-separated commands to run, then exit after --wait seconds")
     ap.add_argument("--wait", type=float, default=2.0)
@@ -50,7 +35,11 @@ def main():
     except OSError:
         pass
 
-    s = socket.create_connection((a.host, a.port), timeout=5)
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "plugins", "_sdk"))
+    from petplugin import default_socket
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(5)
+    s.connect(a.socket or default_socket())
     s.settimeout(None)
     lock = threading.Lock()
 
@@ -59,8 +48,6 @@ def main():
             s.sendall((json.dumps(obj, ensure_ascii=False) + "\n").encode())
 
     hello = {"t": "hello", "role": "render"}
-    if a.token:
-        hello["token"] = a.token
     send(hello)
     cur = {"anim": None}
 

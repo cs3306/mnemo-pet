@@ -19,6 +19,7 @@ import (
 	"mnemo-pet/internal/proto"
 	"mnemo-pet/internal/rules"
 	"mnemo-pet/internal/skin"
+	"mnemo-pet/internal/sock"
 	"mnemo-pet/internal/state"
 )
 
@@ -42,7 +43,7 @@ func (b bridge) PluginMenu(p string, add bool, it proto.MenuItem) {
 }
 
 func main() {
-	dataDir := flag.String("data", envOr("PET_DATA_DIR", "./data"), "data directory (config.json, rules.json, plugin data)")
+	dataDir := flag.String("data", envOr("PET_DATA_DIR", config.DefaultDataDir()), "data directory (config.json, rules.json, plugin data)")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	debug := flag.Bool("debug", os.Getenv("PET_DEBUG") != "", "debug logging")
 	flag.Parse()
@@ -76,7 +77,7 @@ func main() {
 	}
 	slog.Info("rules loaded", "count", eng.Count(), "path", cfg.RulesPath)
 
-	h := hub.New(cfg.Token, version)
+	h := hub.New(version)
 	c := core.New(cfg, h, sk, eng)
 	st, err := state.Open(cfg.StatePath)
 	if err != nil {
@@ -90,19 +91,28 @@ func main() {
 	})
 	h.SetHandler(bridge{c})
 	ph := pluginhost.New(cfg)
-	apiSrv := &api.Server{Token: cfg.Token, Core: c, Hub: h, Plugins: ph, Version: version}
+	apiSrv := &api.Server{Core: c, Hub: h, Plugins: ph, Version: version}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	hubLn, err := sock.Listen(cfg.Socket)
+	if err != nil {
+		fatal("socket", err)
+	}
+	apiLn, err := sock.Listen(cfg.APISocket)
+	if err != nil {
+		fatal("api socket", err)
+	}
+
 	errc := make(chan error, 3)
 	go func() { c.Run(ctx) }()
-	go func() { errc <- h.Serve(ctx, cfg.Listen) }()
-	go func() { errc <- apiSrv.Serve(ctx, cfg.HTTPListen) }()
+	go func() { errc <- h.Serve(ctx, hubLn) }()
+	go func() { errc <- apiSrv.Serve(ctx, apiLn) }()
 	done := make(chan struct{})
 	go func() { ph.Run(ctx); close(done) }()
 
-	slog.Info("petd started", "version", version, "tcp", cfg.Listen, "http", cfg.HTTPListen, "auth", cfg.Token != "")
+	slog.Info("petd started", "version", version, "socket", cfg.Socket, "api", cfg.APISocket)
 	select {
 	case err := <-errc:
 		if err != nil {

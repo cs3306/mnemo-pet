@@ -9,9 +9,9 @@
 
     p.run()
 
-The connection settings come from the environment that petd sets for managed
-plugins (PET_HOST, PET_PORT, PET_TOKEN, PET_DATA_DIR). For an externally
-started plugin, set them yourself. The wire protocol is documented in
+petd sets PET_SOCKET (path of its private Unix socket) and PET_DATA_DIR for
+managed plugins. A plugin started by hand under the same user finds the
+socket on its own ($XDG_RUNTIME_DIR/mnemo-pet/pet.sock). The wire protocol is documented in
 docs/PROTOCOL.md; this module is just a convenience wrapper around it.
 """
 import fnmatch
@@ -23,6 +23,17 @@ import threading
 import time
 
 
+def default_socket(name="pet.sock"):
+    """Path of petd's Unix socket (same rule as petd itself)."""
+    if os.environ.get("PET_SOCKET") and name == "pet.sock":
+        return os.environ["PET_SOCKET"]
+    d = os.environ.get("PET_RUNTIME_DIR")
+    if not d:
+        xdg = os.environ.get("XDG_RUNTIME_DIR")
+        d = os.path.join(xdg, "mnemo-pet") if xdg else os.path.join("/tmp", f"mnemo-pet-{os.getuid()}")
+    return os.path.join(d, name)
+
+
 def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
@@ -32,9 +43,7 @@ class Plugin:
         self.name = name
         self.subscribe = list(subscribe)
         self.caps = list(caps)
-        self.host = os.environ.get("PET_HOST", "127.0.0.1")
-        self.port = int(os.environ.get("PET_PORT", "23817"))
-        self.token = os.environ.get("PET_TOKEN", "")
+        self.socket_path = default_socket()
         self.data_dir = os.environ.get("PET_DATA_DIR", os.path.join(".", "data"))
         os.makedirs(self.data_dir, exist_ok=True)
         self._handlers = []  # (pattern, fn)
@@ -112,12 +121,16 @@ class Plugin:
                     pass
 
     def _connect(self):
-        s = socket.create_connection((self.host, self.port), timeout=5)
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(5)
+        try:
+            s.connect(self.socket_path)
+        except OSError:
+            s.close()
+            raise
         s.settimeout(None)
         hello = {"t": "hello", "role": "plugin", "name": self.name,
                  "subscribe": self.subscribe, "caps": self.caps}
-        if self.token:
-            hello["token"] = self.token
         s.sendall((json.dumps(hello) + "\n").encode())
         with self._lock:
             self._sock = s
@@ -145,7 +158,7 @@ class Plugin:
             try:
                 s = self._connect()
             except OSError as e:
-                log(f"[{self.name}] cannot connect to {self.host}:{self.port}: {e}; retry in {backoff}s")
+                log(f"[{self.name}] cannot connect to {self.socket_path}: {e}; retry in {backoff}s")
                 if self._stop.wait(backoff):
                     break
                 backoff = min(backoff * 2, 15)

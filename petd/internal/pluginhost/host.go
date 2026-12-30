@@ -9,11 +9,11 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -38,8 +38,7 @@ type Status struct {
 }
 
 type Host struct {
-	cfg  *config.Config
-	port string
+	cfg *config.Config
 
 	mu     sync.Mutex
 	status map[string]*Status
@@ -47,11 +46,7 @@ type Host struct {
 }
 
 func New(cfg *config.Config) *Host {
-	_, port, err := net.SplitHostPort(cfg.Listen)
-	if err != nil || port == "" {
-		port = "23817"
-	}
-	return &Host{cfg: cfg, port: port, status: map[string]*Status{}}
+	return &Host{cfg: cfg, status: map[string]*Status{}}
 }
 
 // Discover reads every plugin manifest in the plugins directory.
@@ -136,14 +131,27 @@ func (h *Host) update(name string, f func(*Status)) {
 
 func (h *Host) setNote(name, note string) { h.update(name, func(s *Status) { s.Note = note }) }
 
+// inheritedEnv lists the variables a plugin inherits from petd. Everything
+// else (API keys, tokens, ...) must be given to a plugin explicitly through
+// its manifest "env" or config.json "plugins.env.<name>".
+var inheritedEnv = []string{"PATH", "HOME", "USER", "LANG", "LANGUAGE", "TZ", "TMPDIR", "XDG_RUNTIME_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "DBUS_SESSION_BUS_ADDRESS", "PYTHONUNBUFFERED"}
+
 func (h *Host) env(m Manifest) []string {
 	dataDir := filepath.Join(h.cfg.DataDir, "plugins", m.Name)
-	os.MkdirAll(dataDir, 0o755)
-	env := os.Environ()
+	os.MkdirAll(dataDir, 0o700)
+	var env []string
 	add := func(k, v string) { env = append(env, k+"="+v) }
-	add("PET_HOST", "127.0.0.1")
-	add("PET_PORT", h.port)
-	add("PET_TOKEN", h.cfg.Token)
+	for _, k := range inheritedEnv {
+		if v, ok := os.LookupEnv(k); ok {
+			add(k, v)
+		}
+	}
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "LC_") {
+			env = append(env, kv)
+		}
+	}
+	add("PET_SOCKET", h.cfg.Socket)
 	add("PET_PLUGIN", m.Name)
 	add("PET_DATA_DIR", dataDir)
 	for k, v := range m.Env {

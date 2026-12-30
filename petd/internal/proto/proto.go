@@ -59,7 +59,6 @@ type In struct {
 	T         string         `json:"t"`
 	Role      string         `json:"role,omitempty"` // hello: render | plugin
 	Name      string         `json:"name,omitempty"` // hello: plugin name; event: event name
-	Token     string         `json:"token,omitempty"`
 	Subscribe []string       `json:"subscribe,omitempty"`
 	Caps      []string       `json:"caps,omitempty"`
 	Data      map[string]any `json:"data,omitempty"`

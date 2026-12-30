@@ -1,14 +1,12 @@
-// Newline-delimited JSON client for petd, with automatic reconnect.
+// Newline-delimited JSON client for petd (private Unix socket), with automatic reconnect.
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
 const ENC = new TextEncoder();
 
 export class Net {
-    constructor({host, port, token, onMessage, onUp, onDown}) {
-        this._host = host;
-        this._port = port;
-        this._token = token;
+    constructor({path, onMessage, onUp, onDown}) {
+        this._path = path;
         this._onMessage = onMessage;
         this._onUp = onUp ?? (() => {});
         this._onDown = onDown ?? (() => {});
@@ -55,12 +53,12 @@ export class Net {
         const cancel = this._cancel = new Gio.Cancellable();
         const client = new Gio.SocketClient();
         client.set_timeout(5);
-        client.connect_to_host_async(`${this._host}:${this._port}`, this._port, cancel, (c, res) => {
+        client.connect_async(Gio.UnixSocketAddress.new(this._path), cancel, (c, res) => {
             if (gen !== this._gen)
                 return;
             let conn;
             try {
-                conn = c.connect_to_host_finish(res);
+                conn = c.connect_finish(res);
             } catch (e) {
                 this._scheduleRetry();
                 return;
@@ -80,8 +78,6 @@ export class Net {
             this._up = true;
             this._backoff = 1;
             const hello = {t: 'hello', role: 'render'};
-            if (this._token)
-                hello.token = this._token;
             this._queue.push(`${JSON.stringify(hello)}\n`);
             this._pump();
             this._readLoop(gen);

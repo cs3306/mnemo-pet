@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+  cat <<MSG
+mnemo-pet installed. For each user who wants the pet:
+  systemctl --user enable --now mnemo-pet.service
+  gnome-extensions enable mnemo-pet@cs3306     # Wayland: log out and in once first
+MSG
+fi
+exit 0

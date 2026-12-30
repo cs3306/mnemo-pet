@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+# Best effort: stop running per-user daemons so the binary can be replaced/removed.
+if [ "$1" = "remove" ] || [ "$1" = "upgrade" ]; then
+  pkill -x petd >/dev/null 2>&1 || true
+fi
+exit 0

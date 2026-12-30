@@ -1,7 +1,4 @@
 {
-  "listen": ":23817",
-  "http_listen": ":23818",
-  "token": "",
   "skin": "default",
   "scale": 1.4,
   "gravity": true,

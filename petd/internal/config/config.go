@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"mnemo-pet/internal/sock"
 )
 
 //go:embed defaults/*.json
@@ -41,9 +43,6 @@ type Location struct {
 }
 
 type Config struct {
-	Listen         string            `json:"listen"`
-	HTTPListen     string            `json:"http_listen"`
-	Token          string            `json:"token"`
 	Skin           string            `json:"skin"`
 	Scale          float64           `json:"scale"`
 	Gravity        bool              `json:"gravity"`
@@ -59,6 +58,8 @@ type Config struct {
 
 	// Runtime paths (not read from the file).
 	DataDir      string `json:"-"`
+	Socket       string `json:"-"` // renderer + plugin protocol
+	APISocket    string `json:"-"` // HTTP API
 	SkinsDir     string `json:"-"`
 	PluginsDir   string `json:"-"`
 	RulesPath    string `json:"-"`
@@ -93,6 +94,29 @@ func env(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// firstDir returns the first candidate that is an existing directory (the last
+// one if none is), so a packaged install finds /usr/... and a checkout finds ./...
+func firstDir(candidates ...string) string {
+	for _, d := range candidates {
+		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+			return d
+		}
+	}
+	return candidates[len(candidates)-1]
+}
+
+// DefaultDataDir is where config, state and user skins live:
+// $XDG_DATA_HOME/mnemo-pet (normally ~/.local/share/mnemo-pet).
+func DefaultDataDir() string {
+	if x := os.Getenv("XDG_DATA_HOME"); x != "" {
+		return filepath.Join(x, "mnemo-pet")
+	}
+	if h, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(h, ".local", "share", "mnemo-pet")
+	}
+	return "./data"
 }
 
 // Load reads <dataDir>/config.json (writing the defaults on first run), seeds
@@ -132,23 +156,11 @@ func Load(dataDir string) (*Config, error) {
 		}
 	}
 
-	if v := os.Getenv("PET_TOKEN"); v != "" {
-		c.Token = v
-	}
-	// Ports: PET_LISTEN / PET_HTTP_LISTEN (full address) beat PET_PORT /
-	// PET_HTTP_PORT (port only), which beat config.json. The port variables are
-	// what .env sets, so a stale config.json can never pin an old port.
-	if p := os.Getenv("PET_PORT"); p != "" {
-		c.Listen = ":" + p
-	}
-	if p := os.Getenv("PET_HTTP_PORT"); p != "" {
-		c.HTTPListen = ":" + p
-	}
-	c.Listen = env("PET_LISTEN", c.Listen)
-	c.HTTPListen = env("PET_HTTP_LISTEN", c.HTTPListen)
+	c.Socket = env("PET_SOCKET", sock.Path("pet.sock"))
+	c.APISocket = env("PET_API_SOCKET", sock.Path("api.sock"))
 	c.Skin = env("PET_SKIN", c.Skin)
-	c.SkinsDir = env("PET_SKINS_DIR", "./skins")
-	c.PluginsDir = env("PET_PLUGINS_DIR", "./plugins")
+	c.SkinsDir = env("PET_SKINS_DIR", firstDir("/usr/share/mnemo-pet/skins", "./skins"))
+	c.PluginsDir = env("PET_PLUGINS_DIR", firstDir("/usr/lib/mnemo-pet/plugins", "./plugins"))
 	return c, c.validate()
 }
 
